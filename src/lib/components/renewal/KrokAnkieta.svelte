@@ -1,15 +1,21 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { Mail } from 'lucide-svelte';
+	import { PenLine } from 'lucide-svelte';
+	import type { OdpowiedzPodpisApk } from '$lib/renewals/api';
+	import { PODPIS_ANKIETY_NIEAKTUALNY, PODPIS_BRAK_ANKIETY } from '$lib/renewals/podpis';
 	import { OSWIADCZENIE_ANKIETY } from '$lib/renewals/program';
 	import Bledy from './Bledy.svelte';
+	import PolePodpisu from './PolePodpisu.svelte';
 	import Zalaczniki from './Zalaczniki.svelte';
-	import { BTN_DRUGI, BTN_GLOWNY, ETYKIETA, INP, KARTA, LEGENDA, NAGLOWEK, OPCJA, ZNACZNIK } from './klient';
+	import ZgodaRodo from './ZgodaRodo.svelte';
+	import { BTN_DRUGI, BTN_GLOWNY, ETYKIETA, INP, KARTA, LEGENDA, NAGLOWEK, OPCJA, ZNACZNIK, fmtDataGodzina, wyslij } from './klient';
 	import type { Odnowienie } from './stan.svelte';
 
 	// Krok tylko przy zabiegach wymagających oceny ryzyka: ankieta Ergo Hestii — te same punkty co formularz
 	// Ergo (1. informacje ogólne, 2. zabiegi, 3. osoby). Osoby wykonujące te zabiegi pochodzą z kroku
-	// „Osoby i dokumenty” (tam są też ich dyplomy i certyfikaty). PDF ankiety klient dostaje e-mailem do podpisu.
+	// „Osoby i dokumenty” (tam są też ich dyplomy i certyfikaty). Na końcu zgoda RODO (domyślnie zaznaczona)
+	// i podpis pod ankietą: klient wybiera, czy wstawić ten sam podpis, który złożył pod APK, czy podpisać
+	// ankietę osobno. PDF ankiety z podpisem przychodzi e-mailem razem z wnioskiem.
 	interface Props {
 		s: Odnowienie;
 		ondalej: () => void;
@@ -21,14 +27,33 @@
 	const POMOC = 'mt-1 text-xs text-slate-500';
 
 	let bledy = $state<string[]>([]);
+	let bladPodpisu = $state('');
 	// NIP podpowiedziany z kartoteki CRM — informacja przy polu, dopóki klient go nie zmieni.
 	const nipZKartoteki = $derived(!!s.widok.nip && s.ankieta.nip === s.widok.nip);
+	// Własny podpis złożony przed zmianą ankiety — pole pokazuje „podpisz ponownie”.
+	const podpisNieaktualny = $derived(!!s.podpisAnkiety && !s.podpisAnkietyAktualny);
+	const pokazPolePodpisu = $derived(s.zrodloPodpisuAnkiety === 'wlasny');
 
 	// Osoby z kroku „Osoby i dokumenty”, które wykonują zabiegi z ankiety.
 	onMount(() => s.synchronizujOsobyAnkiety());
 
+	// Podgląd podpisu spod APK do pytania (raz na podpis APK; po poprawce APK — nowy).
+	let pobieranie = false;
+	$effect(() => {
+		const at = s.podpisApkAt;
+		if (!at || s.podgladApk?.at === at || pobieranie) return;
+		pobieranie = true;
+		wyslij<OdpowiedzPodpisApk>(s.klucz, { akcja: 'podpis_apk_podglad' }).then((r) => {
+			pobieranie = false;
+			if (s.podpisApkAt === at) s.podgladApk = { at, png: r.ok ? r.data.png : null };
+		});
+	});
+
 	function dalej() {
-		bledy = s.sprawdzAnkiete();
+		const podpis = s.sprawdzPodpisAnkiety();
+		bladPodpisu = podpis.includes(PODPIS_BRAK_ANKIETY) ? PODPIS_BRAK_ANKIETY : podpis.includes(PODPIS_ANKIETY_NIEAKTUALNY) ? PODPIS_ANKIETY_NIEAKTUALNY : '';
+		// Wszystkie braki naraz: odpowiedzi, zgoda RODO i podpis.
+		bledy = [...s.sprawdzAnkiete(), ...podpis];
 		if (!bledy.length) ondalej();
 	}
 </script>
@@ -40,8 +65,8 @@
 		Ubezpieczenia OC.
 	</p>
 	<p class="mt-4 flex items-start gap-3 rounded-xl bg-[#2a3b69]/5 px-4 py-3 text-sm text-[#2a3b69]">
-		<Mail size={18} class="mt-0.5 shrink-0" aria-hidden="true" />
-		<span>Po wysłaniu otrzymasz e-mail z PDF ankiety — wydrukuj ją, podpisz i odeślij.</span>
+		<PenLine size={18} class="mt-0.5 shrink-0" aria-hidden="true" />
+		<span>Na końcu ankiety podpiszesz ją elektronicznie. PDF ankiety z podpisem przyjdzie e-mailem razem z wnioskiem — nie trzeba niczego drukować.</span>
 	</p>
 
 	<form
@@ -204,6 +229,54 @@
 			<input type="checkbox" bind:checked={s.ankieta.oswiadczenie} class={ZNACZNIK} />
 			<span class="text-sm text-slate-800">{OSWIADCZENIE_ANKIETY}</span>
 		</label>
+
+		<!-- Zgoda RODO i podpis pod ankietą (osobny podpis albo ten sam co pod APK — wybór klienta). -->
+		<fieldset class="space-y-5" data-testid="podpis-ankiety">
+			<legend class={LEGENDA}>Podpis pod ankietą</legend>
+			<ZgodaRodo bind:zaznaczona={s.rodoAnkieta} id="rodo-ankieta" />
+
+			{#if s.mozliwyPodpisApk}
+				<fieldset>
+					<legend class="text-sm font-semibold text-slate-900 mb-2">
+						Czy wstawić pod ankietą ten sam podpis, który złożyłeś/aś pod APK, czy chcesz podpisać osobno?
+					</legend>
+					<div class="grid gap-2">
+						<label class={OPCJA}>
+							<input type="radio" name="podpis-ankiety" value="apk" bind:group={s.podpisAnkietyZrodlo} class={ZNACZNIK} data-testid="podpis-ankiety-apk" />
+							<span class="min-w-0 flex-1">
+								<span class="block font-medium text-slate-900">Wstaw ten sam podpis, który złożyłem/am pod APK</span>
+								{#if s.podgladApk?.png}
+									<img src={s.podgladApk.png} alt="Twój podpis spod APK" class="mt-2 h-16 w-auto max-w-full rounded border border-slate-200 bg-white" />
+									<span class="mt-1 block text-xs text-slate-500">Podpis spod APK z {fmtDataGodzina(s.podgladApk.at)}.</span>
+								{:else if s.podpisApkAt}
+									<span class="mt-1 block text-xs text-slate-500">Podpis spod APK z {fmtDataGodzina(s.podpisApkAt)}.</span>
+								{/if}
+							</span>
+						</label>
+						<label class={OPCJA}>
+							<input type="radio" name="podpis-ankiety" value="wlasny" bind:group={s.podpisAnkietyZrodlo} class={ZNACZNIK} data-testid="podpis-ankiety-osobno" />
+							<span class="font-medium text-slate-900">Podpiszę ankietę osobno</span>
+						</label>
+					</div>
+				</fieldset>
+			{/if}
+
+			{#if pokazPolePodpisu}
+				<div>
+					<PolePodpisu
+						wartosc={s.podpisAnkietyAktualny ? s.podpisAnkiety : null}
+						onzmiana={(p) => {
+							s.ustawPodpisAnkiety(p);
+							if (p) bladPodpisu = '';
+						}}
+						tytul="Podpis pod ankietą Ergo Hestii"
+						przycisk={podpisNieaktualny ? 'Podpisz ankietę ponownie' : 'Podpisz ankietę'}
+						blad={bladPodpisu || (podpisNieaktualny ? PODPIS_ANKIETY_NIEAKTUALNY : '')}
+					/>
+				</div>
+			{/if}
+			<p class="text-xs text-slate-500">Podpis elektroniczny trafi do PDF ankiety dla ubezpieczyciela razem z datą, godziną i skrótem podpisanej treści.</p>
+		</fieldset>
 
 		<Bledy {bledy} />
 

@@ -184,7 +184,7 @@
 					<h2 class="mt-8 text-base font-semibold text-[#2a3b69]">Jak to działa</h2>
 					<ol class="mt-3 space-y-3">
 						{#each [
-							['Analiza potrzeb (APK)', 'kilka pytań o gabinet, około 2 minut, do tego zgody marketingowe (do wyboru) i podpis palcem albo myszą. PDF z odpowiedziami przyjdzie od razu e-mailem. Możesz też świadomie odmówić.'],
+							['Analiza potrzeb (APK)', 'kilka pytań o gabinet, około 2 minut, do tego zgoda RODO, zgody marketingowe (do wyboru) i podpis palcem albo myszą. PDF z odpowiedziami przyjdzie od razu e-mailem. Możesz też świadomie odmówić.'],
 							['Wniosek', 'dane gabinetu, początek ochrony, suma gwarancyjna i ochrona prawna — od razu zobaczysz orientacyjną składkę według taryfy programu.'],
 							['Podsumowanie i wysłanie', 'sprawdzasz odpowiedzi, podpisujesz wniosek i wysyłasz. PDF wniosku przyjdzie drugim e-mailem, a doradca przygotuje certyfikat.']
 						] as [t, o], i (t)}
@@ -196,7 +196,7 @@
 					</ol>
 					<p class="mt-4 text-sm text-slate-500">
 						Jeśli wykonujesz zabiegi wymagające oceny ubezpieczyciela (np. toksyna botulinowa, wypełniacze), dojdzie krótka ankieta Ergo Hestii z
-						dokumentami kwalifikacji.
+						dokumentami kwalifikacji i podpisem.
 					</p>
 
 					<details class="mt-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600" data-testid="klauzula-rodo">
@@ -261,7 +261,7 @@
 					<h2 class="mt-8 text-base font-semibold text-[#2a3b69]">Jak to działa</h2>
 					<ol class="mt-3 space-y-3">
 						{#each [
-							['Analiza potrzeb (APK)', 'kilka pytań o gabinet, około 2 minut, do tego zgody marketingowe (do wyboru) i podpis palcem albo myszą. PDF z odpowiedziami przyjdzie od razu e-mailem. Możesz też świadomie odmówić.'],
+							['Analiza potrzeb (APK)', 'kilka pytań o gabinet, około 2 minut, do tego zgoda RODO, zgody marketingowe (do wyboru) i podpis palcem albo myszą. PDF z odpowiedziami przyjdzie od razu e-mailem. Możesz też świadomie odmówić.'],
 							['Wniosek', 'odnawiasz bez zmian, ze zmianami albo rezygnujesz. Przy zmianach od razu zobaczysz orientacyjną składkę.'],
 							['Podsumowanie i wysłanie', 'sprawdzasz odpowiedzi, podpisujesz wniosek i wysyłasz. PDF wniosku przyjdzie drugim e-mailem.']
 						] as [t, o], i (t)}
@@ -273,7 +273,7 @@
 					</ol>
 					<p class="mt-4 text-sm text-slate-500">
 						Jeśli zgłosisz zabiegi wymagające oceny ubezpieczyciela (np. toksyna botulinowa, wypełniacze), dojdzie krótka ankieta Ergo Hestii z
-						dokumentami kwalifikacji.
+						dokumentami kwalifikacji i podpisem.
 					</p>
 
 					<!-- Klauzula informacyjna RODO: informacja przy zbieraniu danych (bez zgody, bez checkboxa). -->
@@ -335,8 +335,8 @@
 							<div class="mt-5 flex items-start gap-3 rounded-xl border border-[#2a3b69]/20 bg-[#2a3b69]/5 p-4 text-[#2a3b69]">
 								<Mail size={20} class="mt-0.5 shrink-0" aria-hidden="true" />
 								<p>
-									<strong>Ankieta Ergo Hestii:</strong> sprawdź skrzynkę e-mail — wyślemy PDF ankiety. Wydrukuj ją, podpisz i odeślij zgodnie z
-									instrukcją w wiadomości.
+									<strong>Ankieta Ergo Hestii:</strong> podpisana elektronicznie. PDF ankiety z podpisem przyjdzie e-mailem razem z potwierdzeniem
+									wniosku — nie musisz jej drukować ani odsyłać.
 								</p>
 							</div>
 						{/if}
@@ -367,8 +367,8 @@
 							<div class="mt-5 flex items-start gap-3 rounded-xl border border-[#2a3b69]/20 bg-[#2a3b69]/5 p-4 text-[#2a3b69]">
 								<Mail size={20} class="mt-0.5 shrink-0" aria-hidden="true" />
 								<p>
-									<strong>Ankieta Ergo Hestii:</strong> sprawdź skrzynkę e-mail — wyślemy PDF ankiety. Wydrukuj ją, podpisz i odeślij zgodnie z
-									instrukcją w wiadomości.
+									<strong>Ankieta Ergo Hestii:</strong> podpisana elektronicznie. PDF ankiety z podpisem przyjdzie e-mailem razem z potwierdzeniem
+									wniosku — nie musisz jej drukować ani odsyłać.
 								</p>
 							</div>
 						{/if}

@@ -70,6 +70,8 @@ export type RenewalRow = {
 	zgody: MigawkaZgod | null;
 	podpis_apk_at: string | null;
 	podpis_wniosku_at: string | null;
+	// Podpis pod ankietą ERGO Hestia (własny albo wstawiony spod APK); null — ankieta do podpisu odręcznego.
+	podpis_ankiety_at?: string | null;
 	// Ostrzeżenia o końcu ochrony bez odnowienia (zadanie dzienne): ostatni dzień i dzień po wygaśnięciu.
 	mail_ostatni_dzien_at?: string | null;
 	mail_wygasla_at?: string | null;
@@ -619,6 +621,7 @@ export function widok(r: RenewalRow, klient: DaneKlienta | null = null): WidokOd
 		regon: klient?.regon ?? null,
 		zgody: r.zgody ? { email: r.zgody.email === true, sms: r.zgody.sms === true } : (klient?.zgody ?? null),
 		podpis_apk_at: r.podpis_apk_at ?? null,
+		rodo_apk: r.zgody?.rodo?.zgoda === true,
 		firma: nowa ? (klient?.firma ?? null) : null,
 		ochrona_od: nowa ? zakresOchronyOd(dzisWarszawa()) : null
 	};

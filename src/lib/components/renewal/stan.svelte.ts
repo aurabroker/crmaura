@@ -2,8 +2,16 @@
 // (APK, wniosek, osoby i dokumenty, ankieta, podsumowanie) czytają i zmieniają jej pola.
 
 import type { OdpowiedzZloz, WidokOdnowienia, Zalacznik } from '$lib/renewals/api';
-import type { Podpis } from '$lib/renewals/podpis';
-import { pusteZgody, type Zgody } from '$lib/renewals/zgody';
+import {
+	PODPIS_ANKIETY_NIEAKTUALNY,
+	PODPIS_ANKIETY_WYBOR,
+	PODPIS_BRAK_ANKIETY,
+	odciskAnkiety,
+	type Podpis,
+	type PodpisAnkiety,
+	type ZrodloPodpisu
+} from '$lib/renewals/podpis';
+import { RODO_BRAK, pusteZgody, type Zgody } from '$lib/renewals/zgody';
 import {
 	MAKS_WYKONAWCOW,
 	NOWA_OCHRONA_OD_MIN_DNI,
@@ -175,6 +183,20 @@ export class Odnowienie {
 	podpisApk = $state<Podpis | null>(null);
 	podpisApkAt = $state<string | null>(null);
 	podpisWniosku = $state<Podpis | null>(null);
+	// Zgoda RODO: pola domyślnie zaznaczone (przy APK, przy ankiecie i — gdy APK podpisano przed dodaniem zgody
+	// RODO — przy wysłaniu wniosku). Odznaczenie pokazuje RODO_BRAK i wstrzymuje formularz. rodoApk: zgoda
+	// podpisana już z APK tego wniosku (z serwera).
+	rodo = $state(true);
+	rodoApk = $state(false);
+	rodoAnkieta = $state(true);
+	rodoWniosek = $state(true);
+	// Podpis pod ankietą: wybór klienta (ten sam co pod APK albo osobny), własny podpis i odcisk treści ankiety
+	// z chwili podpisu — zmiana ankiety po podpisie wymaga nowego podpisu. Nie trafiają do szkicu.
+	podpisAnkietyZrodlo = $state<ZrodloPodpisu | ''>('');
+	podpisAnkiety = $state<Podpis | null>(null);
+	podpisAnkietyOdcisk = $state('');
+	// Podgląd podpisu spod APK do pytania w kroku ankiety (pobierany raz na podpis APK).
+	podgladApk = $state<{ at: string; png: string | null } | null>(null);
 
 	// Wniosek
 	decyzja = $state<Decyzja | ''>('');
@@ -266,6 +288,7 @@ export class Odnowienie {
 		this.apkEdycja = !this.apkGotowa;
 		if (widok.zgody) this.zgody = { email: widok.zgody.email === true, sms: widok.zgody.sms === true };
 		this.podpisApkAt = widok.podpis_apk_at ?? null;
+		this.rodoApk = widok.rodo_apk === true;
 		this.ankieta = pustaAnkieta(widok);
 		this.zalaczniki = [...widok.zalaczniki];
 		if (widok.rodzaj === 'nowa') {
@@ -428,6 +451,52 @@ export class Odnowienie {
 		const bledy = w.ok ? [] : [...w.bledy];
 		if (this.wgrywane.some((x) => x.stan === 'wysylanie')) bledy.push('Poczekaj, aż wszystkie pliki zostaną wysłane.');
 		return bledy;
+	}
+
+	// ---------- Podpis pod ankietą ----------
+
+	// Ten sam podpis co pod APK można wstawić tylko, gdy APK (albo odmowa) jest podpisana.
+	get mozliwyPodpisApk(): boolean {
+		return !!this.podpisApkAt;
+	}
+
+	// Treść ankiety, którą obejmuje podpis: odpowiedzi, zabiegi, osoby i ich dokumenty (bez oświadczenia).
+	odciskAnkietyTeraz(): string {
+		const dokumenty = this.zalaczniki.filter((z) => z.typ === 'dyplom' || z.typ === 'certyfikat' || z.typ === 'zgoda');
+		return odciskAnkiety({ ankieta: { ...this.ankieta }, zabiegi: this.zabiegiAnkiety, wykonawcy: this.wykonawcy, zalaczniki: dokumenty });
+	}
+
+	ustawPodpisAnkiety(p: Podpis | null) {
+		this.podpisAnkiety = p;
+		this.podpisAnkietyOdcisk = p ? this.odciskAnkietyTeraz() : '';
+	}
+
+	// Własny podpis obejmuje bieżącą treść ankiety (odcisk z chwili podpisu).
+	get podpisAnkietyAktualny(): boolean {
+		return !!this.podpisAnkiety && this.podpisAnkietyOdcisk === this.odciskAnkietyTeraz();
+	}
+
+	// Źródło podpisu: bez podpisu pod APK zostaje tylko podpis własny.
+	get zrodloPodpisuAnkiety(): ZrodloPodpisu | '' {
+		return this.mozliwyPodpisApk ? this.podpisAnkietyZrodlo : 'wlasny';
+	}
+
+	// Zgoda RODO i podpis pod ankietą — braki do listy błędów kroku „Ankieta” i podsumowania.
+	sprawdzPodpisAnkiety(): string[] {
+		const bledy: string[] = [];
+		if (!this.rodoAnkieta) bledy.push(RODO_BRAK);
+		const zrodlo = this.zrodloPodpisuAnkiety;
+		if (!zrodlo) bledy.push(PODPIS_ANKIETY_WYBOR);
+		else if (zrodlo === 'wlasny' && !this.podpisAnkiety) bledy.push(PODPIS_BRAK_ANKIETY);
+		else if (zrodlo === 'wlasny' && !this.podpisAnkietyAktualny) bledy.push(PODPIS_ANKIETY_NIEAKTUALNY);
+		return bledy;
+	}
+
+	podpisAnkietyDoWyslania(): PodpisAnkiety | null {
+		const zrodlo = this.zrodloPodpisuAnkiety;
+		if (zrodlo === 'apk') return { zrodlo: 'apk' };
+		if (zrodlo === 'wlasny' && this.podpisAnkiety && this.podpisAnkietyAktualny) return { zrodlo: 'wlasny', podpis: this.podpisAnkiety };
+		return null;
 	}
 
 	// ---------- Szkic w sessionStorage: odświeżenie karty nie kasuje odpowiedzi ----------

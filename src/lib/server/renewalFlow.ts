@@ -15,9 +15,29 @@ import {
 	type Klient,
 	type RenewalRow
 } from '$lib/server/renewals';
-import { mailApk, mailBiuro, mailOchronaWygasla, mailOstatniDzien, mailPotwierdzenie, mailZaproszenie, pdfAnkieta, pdfApk, pdfWniosku, sygnalyApk, BRAK_PDF_ANKIETY, decyzjaTekst, opisNowej, opisSkladki, opisZmian } from '$lib/server/renewalDocs';
-import { pobierzPodpis, podpisDoPdf } from '$lib/server/podpis';
+import {
+	mailApk,
+	mailBiuro,
+	mailOchronaWygasla,
+	mailOstatniDzien,
+	mailPotwierdzenie,
+	mailZaproszenie,
+	pdfAnkieta,
+	pdfApk,
+	pdfWniosku,
+	opisPodpisuAnkiety,
+	sygnalyApk,
+	BRAK_PDF_ANKIETY,
+	BRAK_PDF_ANKIETY_PODPISANEJ,
+	decyzjaTekst,
+	opisNowej,
+	opisSkladki,
+	opisZmian,
+	type PodpisAnkietyPdf
+} from '$lib/server/renewalDocs';
+import { pobierzPodpis, pobierzPodpisy, podpisDoPdf, skrotDla, type PodpisZBazy } from '$lib/server/podpis';
 import { formatSuma } from '$lib/renewals/program';
+import type { ZrodloPodpisu } from '$lib/renewals/podpis';
 
 type PdfEvent = Parameters<typeof pdfWniosku>[0];
 
@@ -102,10 +122,11 @@ export const sciezkaPdfAnkiety = (r: Pick<RenewalRow, 'tenant_id' | 'id'>) => `$
 const nazwaPdfAnkiety = (r: RenewalRow) => `Ankieta-ERGO-${(r.nr_polisy ?? r.id).replace(/[^\w.-]+/g, '_')}.pdf`;
 
 // PDF ankiety do magazynu (upsert). Zwraca bajty albo null przy błędzie (zapisanym w dzienniku) —
-// błąd ankiety nie wstrzymuje e-maila z wnioskiem.
-async function zapiszPdfAnkiety(event: PdfEvent, admin: SupabaseClient, r: RenewalRow, kto: Klient): Promise<Uint8Array | null> {
+// błąd ankiety nie wstrzymuje e-maila z wnioskiem. Ankieta podpisana elektronicznie bez podpisu (błąd odczytu
+// bazy albo skrót niezgodny z treścią) to błąd — PDF bez podpisu nie może pójść do ubezpieczyciela.
+async function zapiszPdfAnkiety(event: PdfEvent, admin: SupabaseClient, r: RenewalRow, kto: Klient, podpis: PodpisAnkietyPdf | null): Promise<Uint8Array | null> {
 	try {
-		const pdf = await pdfAnkieta(event, r, kto);
+		const pdf = await pdfAnkieta(event, r, kto, { podpis });
 		const { error: e } = await admin.storage.from(BUCKET).upload(sciezkaPdfAnkiety(r), pdf, { contentType: 'application/pdf', upsert: true });
 		if (e) throw e;
 		return pdf;
@@ -284,11 +305,16 @@ export async function poZlozeniu(event: PdfEvent, admin: SupabaseClient, r: Rene
 	// Tryb testowy: potwierdzenie „dla klienta” i kopia „dla biura” idą na adres testowy.
 	const test = czyTest(firma, r);
 	const pre = test ? PREFIKS_TESTU : '';
-	const zadanie = await zadanieDlaDoradcy(admin, r, test);
+	// Podpisy klienta raz: pod wnioskiem, pod ankietą (i pod APK — data podpisu wstawionego pod ankietą).
+	const podpisy = await pobierzPodpisy(admin, r.id);
+	const podpis = (z: PodpisZBazy['zakres']) => podpisy.find((p) => p.zakres === z) ?? null;
+	const podpisAnkiety = r.podpis_ankiety_at ? await podpisAnkietyDoPdf(admin, r, podpis('ankieta'), podpis('apk')) : null;
+	const zrodloAnkiety: ZrodloPodpisu | null = r.podpis_ankiety_at ? (podpis('ankieta')?.zrodlo ?? 'wlasny') : null;
+	const zadanie = await zadanieDlaDoradcy(admin, r, test, zrodloAnkiety);
 
 	let pdf: Uint8Array | null = null;
 	try {
-		pdf = await pdfWniosku(event, r, kto, { podpis: podpisDoPdf(await pobierzPodpis(admin, r.id, 'wniosek')) });
+		pdf = await pdfWniosku(event, r, kto, { podpis: podpisDoPdf(podpis('wniosek')) });
 		const path = `${r.tenant_id}/${r.id}/wniosek-odnowienia.pdf`;
 		const { error: e } = await admin.storage.from(BUCKET).upload(path, pdf, { contentType: 'application/pdf', upsert: true });
 		if (e) throw e;
@@ -316,16 +342,19 @@ export async function poZlozeniu(event: PdfEvent, admin: SupabaseClient, r: Rene
 		}
 	}
 
-	// Ankieta Ergo Hestii: osobny PDF do wydruku i podpisu — kolejny załącznik potwierdzenia dla klienta.
-	// Gdy PDF nie powstanie, doradca dostaje w zadaniu (i biuro w e-mailu) polecenie wysłania ankiety ręcznie.
+	// Ankieta Ergo Hestii: osobny PDF (podpisany elektronicznie albo do wydruku i podpisu) — kolejny załącznik
+	// potwierdzenia dla klienta. Gdy PDF nie powstanie, doradca dostaje uwagę w zadaniu (i biuro w e-mailu).
 	let ankietaWZalaczniku = false;
 	if (r.ankieta) {
-		const ankietaPdf = await zapiszPdfAnkiety(event, admin, r, kto);
+		const ankietaPdf = await zapiszPdfAnkiety(event, admin, r, kto, podpisAnkiety);
 		if (ankietaPdf) {
 			zalPdf.push({ filename: nazwaPdfAnkiety(r), content: base64(ankietaPdf), content_type: 'application/pdf' });
 			ankietaWZalaczniku = true;
 		} else if (zadanie) {
-			await admin.from('crm_tasks').update({ opis: `${zadanie.opis}\n⚠ ${BRAK_PDF_ANKIETY}` }).eq('id', zadanie.id);
+			await admin
+				.from('crm_tasks')
+				.update({ opis: `${zadanie.opis}\n⚠ ${r.podpis_ankiety_at ? BRAK_PDF_ANKIETY_PODPISANEJ : BRAK_PDF_ANKIETY}` })
+				.eq('id', zadanie.id);
 		}
 	}
 
@@ -342,7 +371,13 @@ export async function poZlozeniu(event: PdfEvent, admin: SupabaseClient, r: Rene
 		// Do biura same linki: pliki (PDF APK, PDF wniosku, PDF ankiety, załączniki klienta) otwiera się w CRM.
 		// Pierwsza polisa nie ma karty polisy — wniosek jest na karcie klienta (zakładka APK).
 		const crm = new URL(event.url).origin;
-		const mb = mailBiuro(r, { polisa: r.polisa_id ? `${crm}/policies/${r.polisa_id}` : `${crm}/clients/${r.klient_id}?tab=apk`, klient: `${crm}/clients/${r.klient_id}?tab=zalaczniki` }, kto, ankietaWZalaczniku);
+		const mb = mailBiuro(
+			r,
+			{ polisa: r.polisa_id ? `${crm}/policies/${r.polisa_id}` : `${crm}/clients/${r.klient_id}?tab=apk`, klient: `${crm}/clients/${r.klient_id}?tab=zalaczniki` },
+			kto,
+			ankietaWZalaczniku,
+			zrodloAnkiety
+		);
 		const wb = await wyslijEmail(firma.resend_api_key, {
 			from: nadawca(),
 			to: [test ? adresTestowy() : biuro()],
@@ -381,8 +416,21 @@ async function odnotujWLeadzie(admin: SupabaseClient, r: RenewalRow) {
 	}
 }
 
+// Podpis pod ankietą do PDF dla ubezpieczyciela — tylko gdy jego skrót zgadza się z treścią ankiety w bazie
+// (np. dwie karty złożyły wniosek naraz i zapisany podpis należy do przegranej). Inaczej null: PDF nie powstanie
+// (blad_pdf_ankiety), a w dzienniku zostaje powód.
+async function podpisAnkietyDoPdf(admin: SupabaseClient, r: RenewalRow, ankieta: PodpisZBazy | null, apk: PodpisZBazy | null): Promise<PodpisAnkietyPdf | null> {
+	if (!ankieta) return null;
+	if (ankieta.skrot_tresci !== (await skrotDla('ankieta', r))) {
+		await zapiszZdarzenie(admin, r, 'blad_podpisu', null, { zakres: 'ankieta', blad: 'skrót podpisu pod ankietą niezgodny z treścią ankiety w bazie' });
+		return null;
+	}
+	const pdf = podpisDoPdf(ankieta);
+	return pdf ? { ...pdf, apk_podpisano_at: ankieta.zrodlo === 'apk' ? (apk?.podpisano_at ?? null) : null } : null;
+}
+
 // Zwraca id i opis zadania (do dopisania uwag po PDF-ach) albo null, gdy zadanie nie powstało.
-async function zadanieDlaDoradcy(admin: SupabaseClient, r: RenewalRow, test: boolean): Promise<{ id: string; opis: string } | null> {
+async function zadanieDlaDoradcy(admin: SupabaseClient, r: RenewalRow, test: boolean, zrodloAnkiety: ZrodloPodpisu | null): Promise<{ id: string; opis: string } | null> {
 	const { data: klient } = await admin.from('crm_clients').select('opiekun_id').eq('id', r.klient_id).maybeSingle();
 	const nowa = r.rodzaj === 'nowa';
 	const tytul =
@@ -406,7 +454,8 @@ async function zadanieDlaDoradcy(admin: SupabaseClient, r: RenewalRow, test: boo
 		...(poTerminie ? [`⚠ Wniosek złożony po końcu ochrony (${r.okres_do}) — sprawdź ciągłość ubezpieczenia.`] : []),
 		...zmiany.map((z) => `• ${z}`),
 		...sygnaly.map((z) => `• ${z}`),
-		...(r.ankieta ? ['• Ankieta Ergo Hestii: czekamy na podpisany egzemplarz od klienta.'] : []),
+		// PDF ankiety powstaje po zadaniu — tu stan podpisu; brak PDF dopisuje poZlozeniu.
+		...(r.ankieta ? [`• Ankieta Ergo Hestii: ${r.podpis_ankiety_at ? `${opisPodpisuAnkiety(r.podpis_ankiety_at, zrodloAnkiety)}.` : 'czekamy na podpisany egzemplarz od klienta.'}`] : []),
 		...(r.wniosek?.nie_powod ? [`Powód rezygnacji: ${r.wniosek.nie_powod}`] : [])
 	].join('\n');
 	const { data: t, error: e } = await admin.from('crm_tasks').insert({

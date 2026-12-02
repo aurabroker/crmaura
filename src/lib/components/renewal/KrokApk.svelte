@@ -14,16 +14,18 @@
 	} from '$lib/renewals/program';
 	import type { WidokOdnowienia } from '$lib/renewals/api';
 	import { PODPIS_BRAK_APK } from '$lib/renewals/podpis';
-	import { KLAUZULA_INFORMACYJNA, KLAUZULA_URL, ZGODY, ZGODY_UWAGA } from '$lib/renewals/zgody';
+	import { KLAUZULA_INFORMACYJNA, KLAUZULA_URL, RODO_BRAK, ZGODY, ZGODY_UWAGA } from '$lib/renewals/zgody';
 	import Bledy from './Bledy.svelte';
 	import PolePodpisu from './PolePodpisu.svelte';
+	import ZgodaRodo from './ZgodaRodo.svelte';
 	import { BTN_DRUGI, BTN_GLOWNY, BTN_LINK, INP, KARTA, LEGENDA, NAGLOWEK, OPCJA, ZNACZNIK, fmtDataGodzina, fokusNaglowka, wyslij } from './klient';
 	import { pustaApk, type ApkForm, type Odnowienie } from './stan.svelte';
 
 	// Krok 1: analiza potrzeb (APK) dla OC gabinetu albo świadoma odmowa jej wypełnienia.
 	// Zapisana APK pokazuje się jako skrót z „Popraw” — klient może ją zmienić aż do wysłania wniosku.
-	// Razem z APK (albo odmową) klient odpowiada na zgody marketingowe i podpisuje całość palcem, rysikiem
-	// albo myszą; poprawka APK wymaga nowego podpisu (podpis obejmuje treść).
+	// Razem z APK (albo odmową) klient zaznacza zgodę RODO (domyślnie zaznaczoną — bez niej nie zawieramy
+	// polisy), odpowiada na zgody marketingowe i podpisuje całość palcem, rysikiem albo myszą; poprawka APK
+	// wymaga nowego podpisu (podpis obejmuje treść).
 	interface Props {
 		s: Odnowienie;
 		ondalej: () => void;
@@ -62,23 +64,26 @@
 	}
 
 	// Po zapisie podpis jest zużyty (obejmuje zapisaną treść); czas podpisu z odpowiedzi serwera.
+	// Nowy podpis pod APK = nowy podgląd przy pytaniu o podpis pod ankietą.
 	function poZapisie(data: WidokOdnowienia) {
 		s.podpisApk = null;
 		s.podpisApkAt = data.stan === 'aktywny' && data.podpis_apk_at ? data.podpis_apk_at : new Date().toISOString();
 		if (data.stan === 'aktywny' && data.zgody) s.zgody = { email: data.zgody.email === true, sms: data.zgody.sms === true };
+		s.rodoApk = data.stan === 'aktywny' ? data.rodo_apk === true : true;
+		s.podgladApk = null;
 	}
 
 	async function zapisz() {
 		wyczysc();
 		const w = waliduj_apk(s.apkForm);
-		// Wszystkie braki naraz: odpowiedzi i podpis.
+		// Wszystkie braki naraz: odpowiedzi, zgoda RODO i podpis.
 		if (!s.podpisApk) bladPodpisu = PODPIS_BRAK_APK;
-		if (!w.ok || !s.podpisApk) {
-			bledy = [...(w.ok ? [] : w.bledy), ...(s.podpisApk ? [] : [PODPIS_BRAK_APK])];
+		if (!w.ok || !s.podpisApk || !s.rodo) {
+			bledy = [...(w.ok ? [] : w.bledy), ...(s.rodo ? [] : [RODO_BRAK]), ...(s.podpisApk ? [] : [PODPIS_BRAK_APK])];
 			return;
 		}
 		zajety = true;
-		const r = await wyslij<WidokOdnowienia>(s.klucz, { akcja: 'apk', apk: w.value, zgody: zgodyDoWyslania(), podpis: s.podpisApk });
+		const r = await wyslij<WidokOdnowienia>(s.klucz, { akcja: 'apk', apk: w.value, zgody: zgodyDoWyslania(), rodo: s.rodo, podpis: s.podpisApk });
 		zajety = false;
 		if (!r.ok) {
 			message = r.message;
@@ -96,12 +101,16 @@
 	async function zapiszOdmowe() {
 		wyczysc();
 		if (!s.podpisApk) bladPodpisu = PODPIS_BRAK_APK;
-		if (!odmowaPotw || !s.podpisApk) {
-			bledy = [...(odmowaPotw ? [] : ['Zaznacz, że świadomie odmawiasz wypełnienia analizy potrzeb.']), ...(s.podpisApk ? [] : [PODPIS_BRAK_APK])];
+		if (!odmowaPotw || !s.podpisApk || !s.rodo) {
+			bledy = [
+				...(odmowaPotw ? [] : ['Zaznacz, że świadomie odmawiasz wypełnienia analizy potrzeb.']),
+				...(s.rodo ? [] : [RODO_BRAK]),
+				...(s.podpisApk ? [] : [PODPIS_BRAK_APK])
+			];
 			return;
 		}
 		zajety = true;
-		const r = await wyslij<WidokOdnowienia>(s.klucz, { akcja: 'apk_odmowa', potwierdzenie: true, zgody: zgodyDoWyslania(), podpis: s.podpisApk });
+		const r = await wyslij<WidokOdnowienia>(s.klucz, { akcja: 'apk_odmowa', potwierdzenie: true, zgody: zgodyDoWyslania(), rodo: s.rodo, podpis: s.podpisApk });
 		zajety = false;
 		if (!r.ok) {
 			message = r.message;
@@ -174,6 +183,8 @@
 </script>
 
 {#snippet zgodyIPodpis(kontekst: 'apk' | 'odmowa')}
+	<!-- Zgoda RODO: domyślnie zaznaczona; odznaczenie — komunikat, że bez niej nie zawrzemy polisy. -->
+	<ZgodaRodo bind:zaznaczona={s.rodo} id="rodo-{kontekst}" />
 	<!-- Zgody marketingowe: każda osobno, dobrowolna, domyślnie odznaczona; klient podpisuje je razem z APK (albo odmową). -->
 	<fieldset class="rounded-xl border border-slate-200 bg-slate-50 p-4" data-testid="zgody-{kontekst}">
 		<legend class="px-1 text-base font-semibold text-[#2a3b69]">Zgody marketingowe <span class="font-normal text-slate-500">(dobrowolne)</span></legend>
@@ -249,6 +260,7 @@
 		{/if}
 		<p class="mt-3 text-sm text-slate-600" data-testid="apk-podpis-info">
 			{#if s.podpisApkAt}Podpisano elektronicznie {fmtDataGodzina(s.podpisApkAt)}.{/if}
+			{#if s.rodoApk}Zgoda RODO: <strong>tak</strong>.{/if}
 			Zgody marketingowe: e-mail — <strong>{s.zgody.email ? 'tak' : 'nie'}</strong>, telefon i SMS — <strong>{s.zgody.sms ? 'tak' : 'nie'}</strong>.
 		</p>
 		<p class="mt-3 text-sm text-slate-500">Możesz to zmienić aż do wysłania wniosku (poprawka wymaga nowego podpisu).</p>

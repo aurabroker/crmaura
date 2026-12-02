@@ -18,14 +18,39 @@
 	import { appState } from '$lib/stores/app.svelte';
 	import type { Policy, RenewalEvent, RenewalRow } from '$lib/types/database';
 	import { ANKIETA_PDF, czyLinkDziala, fmtData, fmtDataCzas, folderWniosku, opisPrzegladarki, opisZdarzenia, otworzPdfApk, pobierzPdfApk, wariantDecyzji, wywolajApi } from './crmRenewals';
-	import { ZGODA_TYTUL } from '$lib/renewals/zgody';
+	import { ZGODA_RODO_TYTUL, ZGODA_TYTUL } from '$lib/renewals/zgody';
+	import type { ZakresPodpisu, ZrodloPodpisu } from '$lib/renewals/podpis';
 	import { ChevronDown, Copy, FileText, Paperclip, Ban, History, Link2, Mail } from 'lucide-svelte';
 
 	// Panel wniosku w CRM — dwa zastosowania:
 	//  - karta polisy (policy): odnowienie certyfikatu z programu OC beauty,
 	//  - karta klienta (klientId, rodzaj 'nowa'): wniosek o pierwszą polisę klienta bez certyfikatu.
-	// Podpisy klienta (pod APK i pod wnioskiem) z serwera — ze sprawdzeniem, czy treść w bazie jest nadal ta, którą podpisał.
-	type PodpisPanelu = { zakres: 'apk' | 'wniosek'; png: string; podpisano_at: string; ip: string | null; user_agent: string | null; skrot_tresci: string; skrot_podpisu: string; zgodny: boolean };
+	// Podpisy klienta (pod APK, pod wnioskiem i pod ankietą ERGO Hestia) z serwera — ze sprawdzeniem, czy treść
+	// w bazie jest nadal ta, którą podpisał. Podpis pod ankietą może być tym samym podpisem co pod APK (wybór klienta).
+	type PodpisPanelu = {
+		zakres: ZakresPodpisu;
+		zrodlo: ZrodloPodpisu;
+		png: string;
+		podpisano_at: string;
+		ip: string | null;
+		user_agent: string | null;
+		skrot_tresci: string;
+		skrot_podpisu: string;
+		zgodny: boolean;
+	};
+
+	// Etykieta podpisu w panelu (zakres, odmowa APK, źródło podpisu pod ankietą).
+	function etykietaPodpisu(p: PodpisPanelu, r: RenewalRow): string {
+		switch (p.zakres) {
+			case 'apk':
+				return r.apk_odmowa ? 'Podpis pod odmową APK i zgodami' : 'Podpis pod analizą potrzeb i zgodami';
+			case 'wniosek':
+				return 'Podpis pod wnioskiem';
+			case 'ankieta':
+				return p.zrodlo === 'apk' ? 'Podpis pod ankietą ERGO Hestia (ten sam co pod APK — wybór klienta)' : 'Podpis pod ankietą ERGO Hestia';
+		}
+	}
+	const ALT_PODPISU: Record<ZakresPodpisu, string> = { apk: 'APK', wniosek: 'wnioskiem', ankieta: 'ankietą' };
 
 	interface Props {
 		/** Certyfikat (odnowienie). Przy pierwszej polisie pusty. */
@@ -75,7 +100,8 @@
 	const latest = $derived(renewals[0] ?? null);
 	// Starsze wnioski (ankieta bez NIP) mają ankietę na ostatniej stronie PDF wniosku, bez osobnego pliku.
 	const ankietaWPdfWniosku = $derived(!!latest?.ankieta && !('nip' in latest.ankieta));
-	// Przy złożeniu PDF ankiety nie powstał (blad_pdf_ankiety) — biuro wysyła ankietę klientowi samo.
+	// Przy złożeniu PDF ankiety nie powstał (blad_pdf_ankiety) — przy ankiecie do podpisu odręcznego biuro wysyła ją
+	// klientowi samo; przy podpisanej elektronicznie podpis jest w CRM (błąd do zgłoszenia, nie prośba do klienta).
 	const brakPdfAnkiety = $derived(
 		!!latest?.ankieta && plikAnkiety === 'brak' && !ankietaWPdfWniosku && events.some((e) => e.zdarzenie === 'blad_pdf_ankiety')
 	);
@@ -111,7 +137,7 @@
 				events = [];
 				return;
 			}
-			if (r.podpis_apk_at || r.podpis_wniosku_at) {
+			if (r.podpis_apk_at || r.podpis_wniosku_at || r.podpis_ankiety_at) {
 				wywolajApi<{ podpisy: PodpisPanelu[] }>('POST', '/api/renewals/podpisy', { id: r.id }).then((w) => {
 					if (nr !== zapytanie) return;
 					if (w.ok) podpisy = w.data.podpisy ?? [];
@@ -407,7 +433,7 @@
 			{ label: 'Wysłano', at: r.wyslano_at },
 			{ label: 'Otwarto', at: r.otwarto_at },
 			{ label: r.apk_odmowa ? 'APK — odmowa' : r.apk_at ? (r.podpis_apk_at ? 'APK — podpisana' : 'APK — wypełniona') : 'APK', at: r.apk_at, uwaga: r.apk_odmowa },
-			{ label: r.podpis_wniosku_at ? 'Złożono i podpisano' : 'Złożono', at: r.zlozono_at },
+			{ label: r.podpis_wniosku_at ? (r.podpis_ankiety_at ? 'Złożono i podpisano (z ankietą)' : 'Złożono i podpisano') : 'Złożono', at: r.zlozono_at },
 			{ label: 'Przypomniano', at: r.przypomniano_at }
 		];
 	}
@@ -640,8 +666,8 @@
 					{@render rozwijany(r.apk_odmowa ? 'APK — odmowa wypełnienia' : 'Odpowiedzi APK', apkOpen, () => (apkOpen = !apkOpen), apkTresc)}
 				{/if}
 
-				<!-- Podpisy klienta (APK ze zgodami, wniosek) i zgody marketingowe -->
-				{#if r.zgody || r.podpis_apk_at || r.podpis_wniosku_at}
+				<!-- Podpisy klienta (APK ze zgodami, wniosek, ankieta), zgoda RODO i zgody marketingowe -->
+				{#if r.zgody || r.podpis_apk_at || r.podpis_wniosku_at || r.podpis_ankiety_at}
 					{#snippet podpisyTresc()}
 						{#if r.zgody}
 							<p class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-1">Zgody marketingowe</p>
@@ -655,15 +681,25 @@
 							</dl>
 							<p class="text-xs text-slate-400 mt-1">Odpowiedzi z {fmtDataCzas(r.zgody.at ?? r.podpis_apk_at)} (wersja treści {r.zgody.wersja}), podpisane razem z APK. Pełne brzmienie zgód jest w PDF APK i w rejestrze zgód.</p>
 						{/if}
+						{#if r.zgody?.rodo || r.wniosek?.zgoda_rodo}
+							{@const rodo = (r.zgody?.rodo ?? r.wniosek?.zgoda_rodo)!}
+							<div class="flex items-center gap-3 py-1.5 mt-2 text-sm" data-testid="renewal-rodo">
+								<span class="text-slate-500 flex-1">{ZGODA_RODO_TYTUL}</span>
+								<Badge variant="success">zgoda</Badge>
+							</div>
+							<p class="text-xs text-slate-400">
+								{r.zgody?.rodo ? 'Podpisana razem z APK' : 'Zaznaczona przy wysłaniu wniosku'}{r.ankieta?.zgoda_rodo ? ' i ponownie przy podpisie ankiety' : ''} (wersja {rodo.wersja}): „{rodo.tresc}”
+							</p>
+						{/if}
 						{#if podpisyBlad}
 							<p class="text-sm text-red-700 mt-3">{podpisyBlad}</p>
 						{:else if podpisy.length}
 							<ul class="mt-3 space-y-3" data-testid="renewal-podpisy">
 								{#each podpisy as p (p.zakres)}
 									<li class="flex flex-wrap items-start gap-4 border border-line rounded-lg p-3">
-										<img src={p.png} alt="Podpis klienta pod {p.zakres === 'apk' ? 'APK' : 'wnioskiem'}" class="h-16 w-40 object-contain bg-white border border-line-soft rounded" />
+										<img src={p.png} alt="Podpis klienta pod {ALT_PODPISU[p.zakres]}" class="h-16 w-40 object-contain bg-white border border-line-soft rounded" />
 										<div class="min-w-0 flex-1 text-sm">
-											<p class="font-medium text-slate-800">{p.zakres === 'apk' ? (r.apk_odmowa ? 'Podpis pod odmową APK i zgodami' : 'Podpis pod analizą potrzeb i zgodami') : 'Podpis pod wnioskiem'}</p>
+											<p class="font-medium text-slate-800">{etykietaPodpisu(p, r)}</p>
 											<p class="text-xs text-slate-500">{fmtDataCzas(p.podpisano_at)}{p.ip ? ` · IP ${p.ip}` : ''}{p.user_agent ? ` · ${opisPrzegladarki(p.user_agent)}` : ''}</p>
 											<p class="mt-1">
 												<Badge variant={p.zgodny ? 'success' : 'error'}>{p.zgodny ? 'treść zgodna z podpisaną' : 'treść zmieniona po podpisie'}</Badge>
@@ -673,7 +709,7 @@
 									</li>
 								{/each}
 							</ul>
-						{:else if r.podpis_apk_at || r.podpis_wniosku_at}
+						{:else if r.podpis_apk_at || r.podpis_wniosku_at || r.podpis_ankiety_at}
 							<p class="text-sm text-slate-400 mt-3">Wczytywanie podpisów…</p>
 						{/if}
 						<p class="text-xs text-slate-400 mt-3">Zwykły podpis elektroniczny (eIDAS): obraz podpisu, przebieg ruchu ręki, czas, IP i skrót podpisanej treści. Ślad dowodowy widzą tylko pracownicy firmy.</p>
@@ -684,9 +720,18 @@
 				{#if r.ankieta}
 					{#snippet ankietaTresc()}
 						{@const a = r.ankieta!}
+						{#if r.podpis_ankiety_at}
+							<p class="text-sm font-medium text-emerald-700 mb-2" data-testid="renewal-ankieta-podpisana">
+								Podpisana elektronicznie {fmtDataCzas(r.podpis_ankiety_at)}{podpisy.find((p) => p.zakres === 'ankieta')?.zrodlo === 'apk' ? ' — ten sam podpis co pod APK (wybór klienta)' : ''}. Podpis jest w PDF ankiety i w sekcji „Podpisy klienta”.
+							</p>
+						{:else if r.status === 'zlozony' && !ankietaWPdfWniosku}
+							<p class="text-xs text-slate-500 mb-2">Ankieta do podpisu odręcznego — klient odsyła podpisany skan.</p>
+						{/if}
 						{#if brakPdfAnkiety}
 							<p class="text-sm font-semibold text-red-700 mb-2">
-								PDF ankiety nie powstał przy złożeniu wniosku — wyślij klientowi ankietę do podpisu ręcznie (odpowiedzi klienta poniżej).
+								{r.podpis_ankiety_at
+									? 'PDF podpisanej ankiety nie powstał przy złożeniu wniosku — podpis klienta jest w CRM; zgłoś błąd administratorowi (nie proś klienta o podpis odręczny).'
+									: 'PDF ankiety nie powstał przy złożeniu wniosku — wyślij klientowi ankietę do podpisu ręcznie (odpowiedzi klienta poniżej).'}
 							</p>
 						{:else if ankietaWPdfWniosku}
 							<p class="text-xs text-slate-500 mb-2">Wniosek sprzed osobnego PDF ankiety — ankieta jest na ostatniej stronie PDF wniosku.</p>
@@ -705,7 +750,10 @@
 							</ul>
 						{/if}
 						{#if a.oswiadczenie}
-							<p class="text-xs text-slate-400 mt-2">Klient złożył oświadczenie: „{OSWIADCZENIE_ANKIETY}”</p>
+							<p class="text-xs text-slate-400 mt-2">Klient złożył oświadczenie: „{a.oswiadczenie_tresc || OSWIADCZENIE_ANKIETY}”</p>
+						{/if}
+						{#if a.zgoda_rodo}
+							<p class="text-xs text-slate-400 mt-1">Zgoda RODO zaznaczona przy podpisie ankiety (wersja {a.zgoda_rodo.wersja}).</p>
 						{/if}
 					{/snippet}
 					{@render rozwijany('Ankieta Ergo Hestii (zabiegi wymagające oceny ryzyka)', ankietaOpen, () => (ankietaOpen = !ankietaOpen), ankietaTresc)}
