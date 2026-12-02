@@ -537,7 +537,7 @@ function blokPodpisu(doc: Doc, font: string, y: number, podpis: PodpisPdf | null
 	doc.setFont(font, 'normal');
 	y += 2;
 	try {
-		doc.addImage(podpis.png, 'PNG', 14, y, SZER, WYS);
+		doc.addImage(podpis.png, 'PNG', 14, y, SZER, WYS, undefined, 'FAST');
 	} catch (e) {
 		console.error('renewals: podpis w PDF nieczytelny:', (e as Error)?.message ?? e);
 	}
