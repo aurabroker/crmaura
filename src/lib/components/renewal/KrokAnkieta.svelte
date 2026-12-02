@@ -45,13 +45,15 @@
 		pobieranie = true;
 		wyslij<OdpowiedzPodpisApk>(s.klucz, { akcja: 'podpis_apk_podglad' }).then((r) => {
 			pobieranie = false;
-			if (s.podpisApkAt === at) s.podgladApk = { at, png: r.ok ? r.data.png : null };
+			// Zapamiętujemy tylko odpowiedź serwera — po błędzie sieci kolejne wejście w krok spróbuje ponownie.
+			if (r.ok && s.podpisApkAt === at) s.podgladApk = { at, png: r.data.png };
 		});
 	});
 
 	function dalej() {
 		const podpis = s.sprawdzPodpisAnkiety();
-		bladPodpisu = podpis.includes(PODPIS_BRAK_ANKIETY) ? PODPIS_BRAK_ANKIETY : podpis.includes(PODPIS_ANKIETY_NIEAKTUALNY) ? PODPIS_ANKIETY_NIEAKTUALNY : '';
+		// „Podpisz ponownie” liczy się na bieżąco z treści (podpisNieaktualny) — po cofnięciu zmiany znika sam.
+		bladPodpisu = podpis.includes(PODPIS_BRAK_ANKIETY) ? PODPIS_BRAK_ANKIETY : '';
 		// Wszystkie braki naraz: odpowiedzi, zgoda RODO i podpis.
 		bledy = [...s.sprawdzAnkiete(), ...podpis];
 		if (!bledy.length) ondalej();

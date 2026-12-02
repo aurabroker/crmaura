@@ -1,4 +1,5 @@
 -- ============================================================
+-- Wersja w bazie: 20261202144540 (zastosowana na produkcji 02.12.2026 przez MCP; nazwa pliku = wersja w bazie).
 -- Podpis klienta pod ankietą ERGO Hestia (Indywidualna Ocena Ryzyka) i zgoda RODO z formularza online.
 --
 -- crm_renewal_podpisy.zakres  + 'ankieta' — podpis pod ankietą; skrot_tresci liczony z treści ankiety

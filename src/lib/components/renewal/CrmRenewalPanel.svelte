@@ -17,7 +17,20 @@
 	import LinkDlaKlienta from './LinkDlaKlienta.svelte';
 	import { appState } from '$lib/stores/app.svelte';
 	import type { Policy, RenewalEvent, RenewalRow } from '$lib/types/database';
-	import { ANKIETA_PDF, czyLinkDziala, fmtData, fmtDataCzas, folderWniosku, opisPrzegladarki, opisZdarzenia, otworzPdfApk, pobierzPdfApk, wariantDecyzji, wywolajApi } from './crmRenewals';
+	import {
+		ANKIETA_PDF,
+		czyLinkDziala,
+		fmtData,
+		fmtDataCzas,
+		folderWniosku,
+		opisPrzegladarki,
+		opisZdarzenia,
+		otworzPdfApk,
+		pobierzPdfApk,
+		utworzPdfAnkiety,
+		wariantDecyzji,
+		wywolajApi
+	} from './crmRenewals';
 	import { ZGODA_RODO_TYTUL, ZGODA_TYTUL } from '$lib/renewals/zgody';
 	import type { ZakresPodpisu, ZrodloPodpisu } from '$lib/renewals/podpis';
 	import { ChevronDown, Copy, FileText, Paperclip, Ban, History, Link2, Mail } from 'lucide-svelte';
@@ -102,9 +115,23 @@
 	const ankietaWPdfWniosku = $derived(!!latest?.ankieta && !('nip' in latest.ankieta));
 	// Przy złożeniu PDF ankiety nie powstał (blad_pdf_ankiety) — przy ankiecie do podpisu odręcznego biuro wysyła ją
 	// klientowi samo; przy podpisanej elektronicznie podpis jest w CRM (błąd do zgłoszenia, nie prośba do klienta).
+	// Także bez zdarzenia błędu, gdy od złożenia minęło 10 minut (praca w tle mogła się urwać bez wpisu w dzienniku).
 	const brakPdfAnkiety = $derived(
-		!!latest?.ankieta && plikAnkiety === 'brak' && !ankietaWPdfWniosku && events.some((e) => e.zdarzenie === 'blad_pdf_ankiety')
+		!!latest?.ankieta &&
+			plikAnkiety === 'brak' &&
+			!ankietaWPdfWniosku &&
+			latest.status === 'zlozony' &&
+			(events.some((e) => e.zdarzenie === 'blad_pdf_ankiety') || (!!latest.zlozono_at && Date.now() - Date.parse(latest.zlozono_at) > 10 * 60_000))
 	);
+	let tworzeniePdfAnkiety = $state(false);
+	async function utworzPdfAnkietyTeraz() {
+		if (!latest || tworzeniePdfAnkiety) return;
+		tworzeniePdfAnkiety = true;
+		const b = await utworzPdfAnkiety(latest.id);
+		tworzeniePdfAnkiety = false;
+		if (b) pokazBlad(b);
+		else plikAnkiety = 'jest';
+	}
 	const starsze = $derived(renewals.slice(1));
 	// Tryb testowy firmy (SAAS Admin) albo wniosek utworzony w tym trybie (ma zapisany adres testowy).
 	const trybTestowy = $derived(appState.tenantFeatures?.odnowienia_test === true);
@@ -558,6 +585,9 @@
 						</span>
 					{:else if brakPdfAnkiety}
 						<span class="text-xs font-semibold text-red-700" data-testid="renewal-brak-pdf-ankiety">PDF ankiety nie powstał</span>
+						<button type="button" onclick={utworzPdfAnkietyTeraz} disabled={tworzeniePdfAnkiety} class={przyciskCls} data-testid="renewal-utworz-pdf-ankiety">
+							<FileText size={12} /> {tworzeniePdfAnkiety ? 'Tworzenie…' : 'Utwórz PDF ankiety'}
+						</button>
 					{/if}
 					{#if czyLinkDziala(latest.status)}
 						<button
@@ -730,8 +760,8 @@
 						{#if brakPdfAnkiety}
 							<p class="text-sm font-semibold text-red-700 mb-2">
 								{r.podpis_ankiety_at
-									? 'PDF podpisanej ankiety nie powstał przy złożeniu wniosku — podpis klienta jest w CRM; zgłoś błąd administratorowi (nie proś klienta o podpis odręczny).'
-									: 'PDF ankiety nie powstał przy złożeniu wniosku — wyślij klientowi ankietę do podpisu ręcznie (odpowiedzi klienta poniżej).'}
+									? 'PDF podpisanej ankiety nie powstał przy złożeniu wniosku — podpis klienta jest w CRM. Kliknij „Utwórz PDF ankiety” i wyślij PDF klientowi (nie proś o podpis odręczny).'
+									: 'PDF ankiety nie powstał przy złożeniu wniosku — kliknij „Utwórz PDF ankiety” i wyślij klientowi ankietę do podpisu (odpowiedzi klienta poniżej).'}
 							</p>
 						{:else if ankietaWPdfWniosku}
 							<p class="text-xs text-slate-500 mb-2">Wniosek sprzed osobnego PDF ankiety — ankieta jest na ostatniej stronie PDF wniosku.</p>

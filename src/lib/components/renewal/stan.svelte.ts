@@ -460,10 +460,13 @@ export class Odnowienie {
 		return !!this.podpisApkAt;
 	}
 
-	// Treść ankiety, którą obejmuje podpis: odpowiedzi, zabiegi, osoby i ich dokumenty (bez oświadczenia).
+	// Treść ankiety, którą obejmuje podpis: odpowiedzi, zabiegi, osoby i ich dokumenty (bez oświadczenia) — te same
+	// dane co skrót na serwerze: osoby z wniosku (zabiegi przycięte do zgłoszonych) i dokumenty bez „plików bez osoby”
+	// (serwer je odrzuca), więc usunięcie osieroconego pliku nie unieważnia podpisu.
 	odciskAnkietyTeraz(): string {
-		const dokumenty = this.zalaczniki.filter((z) => z.typ === 'dyplom' || z.typ === 'certyfikat' || z.typ === 'zgoda');
-		return odciskAnkiety({ ankieta: { ...this.ankieta }, zabiegi: this.zabiegiAnkiety, wykonawcy: this.wykonawcy, zalaczniki: dokumenty });
+		const bezOsoby = new Set(this.plikiBezOsoby.map((z) => z.id));
+		const dokumenty = this.zalaczniki.filter((z) => (z.typ === 'dyplom' || z.typ === 'certyfikat' || z.typ === 'zgoda') && !bezOsoby.has(z.id));
+		return odciskAnkiety({ ankieta: { ...this.ankieta }, zabiegi: this.zabiegiAnkiety, wykonawcy: this.wniosek.zmiany?.wykonawcy ?? [], zalaczniki: dokumenty });
 	}
 
 	ustawPodpisAnkiety(p: Podpis | null) {

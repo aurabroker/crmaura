@@ -137,6 +137,25 @@ async function zapiszPdfAnkiety(event: PdfEvent, admin: SupabaseClient, r: Renew
 	}
 }
 
+// PDF ankiety na żądanie z CRM (przycisk „Utwórz PDF ankiety”): gdy przy złożeniu PDF nie powstał (chwilowy błąd
+// magazynu albo bazy). Ta sama droga co po złożeniu: podpis z bazy ze sprawdzeniem skrótu, PDF do magazynu.
+// Wnioski sprzed osobnego PDF ankiety (ankieta bez NIP — jest w PDF wniosku) i niezłożone — null.
+// Zwraca ścieżkę pliku albo null (błąd w dzienniku). Bez e-maila — PDF wysyła klientowi doradca.
+export async function pdfAnkietyNaZadanie(event: PdfEvent, admin: SupabaseClient, r: RenewalRow, przez: string): Promise<string | null> {
+	if (!r.ankieta || !('nip' in r.ankieta) || r.status !== 'zlozony') return null;
+	const { data: jest } = await admin.storage.from(BUCKET).list(`${r.tenant_id}/${r.id}`, { search: 'ankieta.pdf', limit: 10 });
+	if ((jest ?? []).some((p) => p.name === 'ankieta.pdf')) return sciezkaPdfAnkiety(r);
+	const podpisy = r.podpis_ankiety_at ? await pobierzPodpisy(admin, r.id) : [];
+	const podpis = r.podpis_ankiety_at
+		? await podpisAnkietyDoPdf(admin, r, podpisy.find((p) => p.zakres === 'ankieta') ?? null, podpisy.find((p) => p.zakres === 'apk') ?? null)
+		: null;
+	// Bez IP: PDF ankiety idzie do ubezpieczyciela (pdfAnkieta nie drukuje IP).
+	const pdf = await zapiszPdfAnkiety(event, admin, r, { ip: null, ua: null }, podpis);
+	if (!pdf) return null;
+	await zapiszZdarzenie(admin, r, 'pdf_ankiety_utworzony', null, { przez });
+	return sciezkaPdfAnkiety(r);
+}
+
 // Historia e-maili klienta (karta klienta → E-maile). Błąd zapisu nie przerywa wysyłki.
 // Zapisuje adres, na który e-mail faktycznie poszedł (w trybie testowym — adres testowy).
 async function zapiszEmailKlienta(admin: SupabaseClient, r: RenewalRow, adres: string, temat: string, tresc: string, dostawcaId: string | null) {
@@ -426,7 +445,8 @@ async function podpisAnkietyDoPdf(admin: SupabaseClient, r: RenewalRow, ankieta:
 		return null;
 	}
 	const pdf = podpisDoPdf(ankieta);
-	return pdf ? { ...pdf, apk_podpisano_at: ankieta.zrodlo === 'apk' ? (apk?.podpisano_at ?? null) : null } : null;
+	const zApk = ankieta.zrodlo === 'apk';
+	return pdf ? { ...pdf, apk_podpisano_at: zApk ? (apk?.podpisano_at ?? null) : null, apk_odmowa: zApk && r.apk_odmowa } : null;
 }
 
 // Zwraca id i opis zadania (do dopisania uwag po PDF-ach) albo null, gdy zadanie nie powstało.

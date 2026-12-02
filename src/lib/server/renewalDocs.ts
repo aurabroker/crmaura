@@ -402,10 +402,10 @@ export function odpowiedziApk(apk: Apk): [string, string][] {
 
 // PDF ankiety nie powstał przy złożeniu (blad_pdf_ankiety) — e-mail do biura i zadanie dla doradcy.
 export const BRAK_PDF_ANKIETY =
-	'PDF ankiety nie powstał — wyślij klientowi ankietę do podpisu ręcznie (odpowiedzi klienta są na karcie polisy w sekcji „Ankieta Ergo Hestii”).';
+	'PDF ankiety nie powstał — na karcie wniosku w CRM kliknij „Utwórz PDF ankiety” i wyślij klientowi ankietę do podpisu (odpowiedzi klienta są w sekcji „Ankieta Ergo Hestii”).';
 // To samo przy ankiecie podpisanej elektronicznie: podpis klienta jest w CRM, klient nie musi niczego drukować.
 export const BRAK_PDF_ANKIETY_PODPISANEJ =
-	'PDF podpisanej ankiety nie powstał — klient podpisał ankietę elektronicznie (podpis i odpowiedzi są na karcie wniosku w CRM). Zgłoś błąd administratorowi; nie proś klienta o podpis odręczny.';
+	'PDF podpisanej ankiety nie powstał — klient podpisał ankietę elektronicznie (podpis i odpowiedzi są w CRM). Na karcie wniosku kliknij „Utwórz PDF ankiety” i wyślij PDF klientowi; nie proś o podpis odręczny.';
 
 const ZRODLO_PODPISU_ANKIETY: Record<ZrodloPodpisu, string> = {
 	wlasny: 'podpis złożony pod ankietą',
@@ -924,7 +924,8 @@ const CZERWIEN_ERGO: [number, number, number] = [176, 18, 38];
 // oświadczenie i miejsce na podpis. Starsze ankiety nie mają NIP, REGON ani innych zabiegów — „—”.
 // Ankieta podpisana elektronicznie: zamiast kropkowanej linii obraz podpisu Ubezpieczonego, data, zgoda RODO
 // i skrót SHA-256 podpisanej treści. apk_podpisano_at — przy podpisie wstawionym spod APK: kiedy go złożono.
-export type PodpisAnkietyPdf = NonNullable<PodpisPdf> & { apk_podpisano_at?: string | null };
+// apk_odmowa — podpis wstawiony spod odmowy wypełnienia APK (notka w PDF mówi wtedy o oświadczeniu o odmowie).
+export type PodpisAnkietyPdf = NonNullable<PodpisPdf> & { apk_podpisano_at?: string | null; apk_odmowa?: boolean };
 
 export async function pdfAnkieta(
 	event: PdfEvent,
@@ -1135,10 +1136,17 @@ async function rysujAnkiete(
 	doc.setFontSize(9);
 	const oswiadczenie: string[] = doc.splitTextToSize(a.oswiadczenie_tresc || OSWIADCZENIE_ANKIETY, SZER);
 	const rodo: string[] = podpis && a.zgoda_rodo ? doc.splitTextToSize(`${ZGODA_RODO_TYTUL}: TAK. ${a.zgoda_rodo.tresc}`, SZER) : [];
-	// Podpis elektroniczny: obraz 60×24 mm, linia, data i podpisujący, notka ze skrótem (do 3 linii po 3,2 mm).
+	// Podpis elektroniczny: obraz 60×24 mm, linia, data i podpisujący (łamane — nazwa firmy bywa długa), notka ze
+	// skrótem (do 3 linii po 3,2 mm).
 	const SZER_PODPISU = 60;
 	const WYS_PODPISU = SZER_PODPISU / 2.5;
-	const miejsceNaPodpis = podpis ? 6 + WYS_PODPISU + 1 + 4.5 + 4 + 3 * 3.2 : 32;
+	let kto: string[] = [];
+	if (podpis) {
+		doc.setFontSize(8);
+		kto = doc.splitTextToSize(`${dataGodzina(podpis.podpisano_at)} (czas polski) · ${wartosc(a.ubezpieczony)} — podpis Ubezpieczonego złożony elektronicznie`, SZER);
+		doc.setFontSize(9);
+	}
+	const miejsceNaPodpis = podpis ? 6 + WYS_PODPISU + 1 + 4.5 + kto.length * 3.6 + 3 * 3.2 : 32;
 	y += 9;
 	if (y + 6 + oswiadczenie.length * 4.2 + (rodo.length ? 3 + rodo.length * 4.2 : 0) + miejsceNaPodpis > DOL) {
 		doc.addPage();
@@ -1169,13 +1177,15 @@ async function rysujAnkiete(
 		y += 4.5;
 		doc.setFontSize(8);
 		doc.setTextColor(60);
-		doc.text(`${dataGodzina(podpis.podpisano_at)} (czas polski) · ${wartosc(a.ubezpieczony)} — podpis Ubezpieczonego złożony elektronicznie`, L, y);
-		y += 4;
+		doc.text(kto, L, y);
+		y += 4 + (kto.length - 1) * 3.6;
 		doc.setFontSize(7);
 		doc.setTextColor(110);
+		// Podpis spod APK: przy odmowie wypełnienia APK klient podpisał oświadczenie o odmowie — tak to opisujemy.
+		const podCzym = podpis.apk_odmowa ? 'oświadczeniem o odmowie wypełnienia analizy potrzeb (APK)' : 'analizą potrzeb (APK)';
 		const notka: string[] = doc.splitTextToSize(
 			(podpis.zrodlo === 'apk'
-				? `Na wybór Ubezpieczonego wstawiono ten sam podpis, który złożył pod analizą potrzeb (APK)${podpis.apk_podpisano_at ? ` ${dataGodzina(podpis.apk_podpisano_at)}` : ''}. `
+				? `Na wybór Ubezpieczonego wstawiono ten sam podpis, który złożył pod ${podCzym}${podpis.apk_podpisano_at ? ` ${dataGodzina(podpis.apk_podpisano_at)}` : ''}. `
 				: '') + `Zwykły podpis elektroniczny. Skrót SHA-256 podpisanej treści ankiety: ${podpis.skrot_tresci}`,
 			SZER
 		);

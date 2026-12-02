@@ -252,7 +252,9 @@ z załącznikami (dyplom, certyfikat szkolenia z ostatnich 12 miesięcy, wzory z
   oraz — gdy APK podpisano przed tą zmianą — przy wysłaniu wniosku. Odznaczenie: komunikat „Bez zgody … nie możemy zawrzeć
   polisy” i krok nie idzie dalej (serwer sprawdza to samo). Zapis: `crm_zgody` (`kanal = 'rodo'`, brzmienie i wersja),
   karta klienta `rodo_zgoda` / `rodo_data` / `rodo_kanal = 'formularz online'`, migawka w podpisanej treści.
-  Migracja: `supabase/migrations/<wersja>_podpis_ankiety_rodo.sql`.
+  Migracja: `supabase/migrations/20261202144540_podpis_ankiety_rodo.sql` (zastosowana na produkcji 02.12.2026).
+- **PDF ankiety na żądanie**: gdy PDF ankiety nie powstał przy złożeniu, panel wniosku w CRM pokazuje „Utwórz PDF ankiety”
+  (`/api/renewals/pdf-ankiety`, `pdfAnkietyNaZadanie`) — z podpisem klienta po sprawdzeniu skrótu.
 - **Po złożeniu**: PDF (`renewalDocs.ts`, czcionka Roboto) w `renewal-files/<tenant>/<id>/wniosek-odnowienia.pdf`, e-mail do
   klienta i do biura (`RENEWAL_OFFICE_EMAIL`, domyślnie odnowienia@auraexpert.pl) z PDF i załącznikami, zadanie w CRM dla
   opiekuna klienta. Dziennik: `crm_renewal_events` (otwarcie, APK/odmowa z IP i przeglądarką, złożenie, wysyłki, błędy).
