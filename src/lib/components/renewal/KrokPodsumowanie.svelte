@@ -5,9 +5,11 @@
 	import { etykietaDecyzji } from '$lib/renewals/staffApi';
 	import { LICZBA_OSOB, OCHRONA_PRAWNA_SKLADKA, RODZAJE_GABINETU, formatSuma, waliduj_ankiete, type Ankieta } from '$lib/renewals/program';
 	import { PODPIS_BRAK_WNIOSKU } from '$lib/renewals/podpis';
+	import { RODO_BRAK } from '$lib/renewals/zgody';
 	import Bledy from './Bledy.svelte';
 	import PolePodpisu from './PolePodpisu.svelte';
 	import WycenaInfo from './WycenaInfo.svelte';
+	import ZgodaRodo from './ZgodaRodo.svelte';
 	import { BTN_CZERWONY, BTN_DRUGI, BTN_GLOWNY, BTN_LINK, KARTA, NAGLOWEK, fmtData, wyslij } from './klient';
 	import type { Krok, Odnowienie } from './stan.svelte';
 
@@ -60,7 +62,8 @@
 		}
 		if (!wn.ok) return { bledy: wn.bledy, krok: 'wniosek', ankieta: null, wniosek: wn };
 		if (!s.potrzebnaAnkieta) return { bledy: [], krok: null, ankieta: null, wniosek: wn };
-		const braki = s.sprawdzAnkiete();
+		// Ankieta: odpowiedzi, zgoda RODO i podpis pod ankietą (wszystko w kroku ankiety).
+		const braki = [...s.sprawdzAnkiete(), ...s.sprawdzPodpisAnkiety()];
 		if (braki.length) return { bledy: braki, krok: 'ankieta', ankieta: null, wniosek: wn };
 		const a = waliduj_ankiete(s.ankieta);
 		return { bledy: [], krok: null, ankieta: a.ok ? a.value : null, wniosek: wn };
@@ -68,6 +71,8 @@
 
 	let krokZBledem = $state<Krok | null>(null);
 	let bladPodpisu = $state('');
+	// APK podpisana przed dodaniem zgody RODO: zgoda zaznaczana tutaj, przy wysłaniu wniosku.
+	const rodoPrzyWniosku = $derived(!s.rodoApk);
 
 	async function wyslijWniosek() {
 		message = '';
@@ -75,11 +80,12 @@
 		bladPodpisu = '';
 		krokZBledem = null;
 		const spr = sprawdzWszystko();
-		// Wszystkie braki naraz: odpowiedzi w krokach i podpis pod wnioskiem.
+		// Wszystkie braki naraz: odpowiedzi w krokach, zgoda RODO i podpis pod wnioskiem.
 		const brakPodpisu = !s.podpisWniosku;
+		const brakRodo = rodoPrzyWniosku && !s.rodoWniosek;
 		if (brakPodpisu) bladPodpisu = PODPIS_BRAK_WNIOSKU;
-		if (spr.bledy.length || !spr.wniosek.ok || brakPodpisu) {
-			bledy = [...spr.bledy, ...(brakPodpisu ? [PODPIS_BRAK_WNIOSKU] : [])];
+		if (spr.bledy.length || !spr.wniosek.ok || brakPodpisu || brakRodo) {
+			bledy = [...spr.bledy, ...(brakRodo ? [RODO_BRAK] : []), ...(brakPodpisu ? [PODPIS_BRAK_WNIOSKU] : [])];
 			krokZBledem = spr.krok;
 			potwierdzRezygnacje = false;
 			return;
@@ -93,7 +99,17 @@
 			return;
 		}
 		zajety = true;
-		const r = await wyslij<OdpowiedzZloz>(s.klucz, { akcja: 'zloz', wniosek: spr.wniosek.value, ankieta: s.potrzebnaAnkieta ? spr.ankieta : null, podpis: s.podpisWniosku! });
+		const podpisAnkiety = s.potrzebnaAnkieta ? s.podpisAnkietyDoWyslania() : null;
+		const r = await wyslij<OdpowiedzZloz>(s.klucz, {
+			akcja: 'zloz',
+			wniosek: spr.wniosek.value,
+			ankieta: s.potrzebnaAnkieta ? spr.ankieta : null,
+			podpis: s.podpisWniosku!,
+			// Przy ankiecie pole idzie zawsze (także puste — serwer odpowie brakiem podpisu): brak pola serwer
+			// traktuje jak stronę sprzed podpisu ankiety (ścieżka papierowa).
+			...(s.potrzebnaAnkieta ? { podpis_ankiety: podpisAnkiety, rodo_ankieta: s.rodoAnkieta } : {}),
+			...(rodoPrzyWniosku ? { rodo: s.rodoWniosek } : {})
+		});
 		zajety = false;
 		if (!r.ok) {
 			// Odpowiedzi zostają w formularzu — klient poprawia i wysyła ponownie.
@@ -195,7 +211,14 @@
 					{#if s.ankieta.inne_zabiegi.trim()}
 						<span class="block break-words text-sm text-slate-700">Inne zabiegi: {s.ankieta.inne_zabiegi.trim()}</span>
 					{/if}
-					<span class="block text-sm text-slate-600">PDF ankiety przyjdzie e-mailem — wydrukuj go, podpisz i odeślij.</span>
+					<span class="block text-sm text-slate-700" data-testid="podsumowanie-podpis-ankiety">
+						Podpis pod ankietą: {s.zrodloPodpisuAnkiety === 'apk'
+							? 'ten sam co pod APK'
+							: s.zrodloPodpisuAnkiety === 'wlasny' && s.podpisAnkietyAktualny
+								? 'złożony osobno'
+								: 'brak — wróć do ankiety'}
+					</span>
+					<span class="block text-sm text-slate-600">PDF ankiety z podpisem przyjdzie e-mailem razem z wnioskiem.</span>
 				</dd>
 			</div>
 		{/if}
@@ -209,6 +232,13 @@
 					{#if nowa}Zapiszemy, że nie wnioskujesz o ubezpieczenie OC gabinetu w programie.{:else}Uwaga: ochrona ubezpieczeniowa wygaśnie {koniecOchrony}. Od tego dnia gabinet nie ma ubezpieczenia OC.{/if}
 				</span>
 			</p>
+		</div>
+	{/if}
+
+	<!-- APK podpisana przed dodaniem zgody RODO: zgoda tutaj, domyślnie zaznaczona (część treści wniosku). -->
+	{#if rodoPrzyWniosku}
+		<div class="mt-6">
+			<ZgodaRodo bind:zaznaczona={s.rodoWniosek} id="rodo-wniosek" />
 		</div>
 	{/if}
 

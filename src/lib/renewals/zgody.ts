@@ -6,6 +6,12 @@
 // zgody nie wymagają — to obsługa umowy.
 //
 // Zmiana treści zgody = nowa WERSJA_ZGOD (stare zgody zachowują swoje brzmienie w rejestrze).
+//
+// Zgoda RODO (przetwarzanie danych osobowych w celu zawarcia i obsługi ubezpieczenia) jest osobna: pole
+// domyślnie zaznaczone przy podpisie APK (albo odmowy) i przy podpisie ankiety ERGO Hestia. Bez niej nie
+// zawieramy polisy — odznaczenie pokazuje klientowi RODO_BRAK i wstrzymuje formularz (serwer sprawdza to samo).
+
+import type { ZgodaRodo } from './program';
 
 export type KanalZgody = 'email' | 'sms';
 export type Zgody = { email: boolean; sms: boolean };
@@ -62,6 +68,29 @@ export const KLAUZULA_INFORMACYJNA: string[] = [
 		'Podanie danych jest dobrowolne, ale konieczne do obsługi ubezpieczenia.'
 ];
 
+// ---------- Zgoda RODO ----------
+
+export const WERSJA_RODO = '2026-12';
+export const ZGODA_RODO_TYTUL = 'Zgoda na przetwarzanie danych osobowych (RODO)';
+export const ZGODA_RODO_TRESC =
+	`Wyrażam zgodę na przetwarzanie moich danych osobowych przez ${ADMINISTRATOR.nazwa} w celu przeprowadzenia analizy potrzeb ` +
+	'oraz przygotowania, zawarcia i obsługi umowy ubezpieczenia, zgodnie z informacją o przetwarzaniu danych osobowych.';
+/** Komunikat dla klienta po odznaczeniu zgody RODO (przy polu i na liście błędów; ten sam z serwera). */
+export const RODO_BRAK = 'Bez zgody na przetwarzanie danych osobowych (RODO) nie możemy zawrzeć polisy. Zaznacz zgodę, aby kontynuować.';
+/** Kanał zapisywany na karcie klienta (crm_clients.rodo_kanal) przy zgodzie z formularza. */
+export const RODO_KANAL_ONLINE = 'formularz online';
+/** Strona otwarta przed dodaniem zgody RODO (stary kod w przeglądarce nie wysyła pola). */
+export const FORMULARZ_ZAKTUALIZOWANY = 'Formularz został zaktualizowany. Odśwież stronę (wpisane odpowiedzi zostaną zachowane), zaznacz zgodę RODO i podpisz ponownie.';
+
+/** Migawka zgody RODO z brzmieniem i wersją — część podpisanej treści (APK, wniosek, ankieta). */
+export const zgodaRodo = (): ZgodaRodo => ({ zgoda: true, wersja: WERSJA_RODO, tresc: ZGODA_RODO_TRESC });
+
+/** Pole RODO z żądania klienta: true — zgoda, brak pola — strona sprzed zmiany, cokolwiek innego — brak zgody. */
+export function rodoZZadania(body: Record<string, unknown>, pole = 'rodo'): 'tak' | 'nie' | 'stara_strona' {
+	if (!(pole in body)) return 'stara_strona';
+	return body[pole] === true ? 'tak' : 'nie';
+}
+
 export const pusteZgody = (): Zgody => ({ email: false, sms: false });
 
 /** Zgody z żądania klienta: tylko wartości logiczne, brak pola = brak zgody. */
@@ -70,16 +99,20 @@ export function walidujZgody(raw: unknown): Zgody {
 	return { email: r.email === true, sms: r.sms === true };
 }
 
-/** Migawka zgód zapisywana przy wniosku (crm_renewals.zgody): odpowiedzi, wersja i dokładne brzmienie. */
-export type MigawkaZgod = Zgody & { wersja: string; teksty: Record<KanalZgody, string>; at: string };
+/**
+ * Migawka zgód zapisywana przy wniosku (crm_renewals.zgody): odpowiedzi, wersja i dokładne brzmienie.
+ * rodo — zgoda RODO podpisana razem z APK (wnioski sprzed zgody RODO jej nie mają).
+ */
+export type MigawkaZgod = Zgody & { wersja: string; teksty: Record<KanalZgody, string>; at: string; rodo?: ZgodaRodo };
 
-export function migawkaZgod(z: Zgody, at: string): MigawkaZgod {
+export function migawkaZgod(z: Zgody, at: string, rodo = false): MigawkaZgod {
 	return {
 		email: z.email,
 		sms: z.sms,
 		wersja: WERSJA_ZGOD,
 		teksty: Object.fromEntries(ZGODY.map((x) => [x.kanal, x.tresc])) as Record<KanalZgody, string>,
-		at
+		at,
+		...(rodo ? { rodo: zgodaRodo() } : {})
 	};
 }
 

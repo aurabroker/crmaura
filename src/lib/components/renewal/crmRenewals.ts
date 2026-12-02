@@ -281,8 +281,17 @@ export const ZDARZENIA: Record<string, string> = {
 	zlozenie: 'Klient złożył wniosek',
 	blad_pdf: 'PDF wniosku nie powstał',
 	blad_pdf_apk: 'PDF APK nie powstał',
-	blad_pdf_ankiety: 'PDF ankiety nie powstał — wyślij klientowi ankietę ręcznie',
+	blad_pdf_ankiety: 'PDF ankiety nie powstał (przy ankiecie podpisanej elektronicznie podpis klienta jest w CRM)',
+	blad_podpisu: 'Problem z podpisem klienta (zapis albo skrót niezgodny z treścią)',
+	email_klient: 'Wysłano klientowi potwierdzenie wniosku z PDF',
+	blad_email_klient: 'Nie udało się wysłać klientowi potwierdzenia wniosku',
+	email_biuro: 'Wysłano powiadomienie do biura',
+	blad_email_biuro: 'Nie udało się wysłać powiadomienia do biura',
+	email_apk: 'Wysłano klientowi PDF APK',
+	blad_email_apk: 'Nie udało się wysłać klientowi PDF APK',
+	blad_zadania: 'Nie udało się utworzyć zadania dla doradcy',
 	pdf_apk_utworzony: 'Utworzono PDF APK z zapisanych odpowiedzi (na żądanie w CRM)',
+	pdf_ankiety_utworzony: 'Utworzono PDF ankiety z zapisanych odpowiedzi i podpisu (na żądanie w CRM)',
 	przypomnienie: 'Wysłano przypomnienie',
 	sms: 'Wysłano SMS z linkiem do wniosku (SMSAPI)',
 	blad_sms: 'Nie udało się wysłać SMS-a',
@@ -350,6 +359,13 @@ export async function otworzPdfApk(id: string): Promise<string> {
 		okno?.close();
 		return `Nie udało się otworzyć PDF APK. ${(e as Error)?.message ?? ''}`.trim();
 	}
+}
+
+// PDF ankiety po błędzie przy złożeniu: serwer tworzy brakujący plik (z podpisem klienta, gdy ankietę podpisano
+// elektronicznie). Zwraca '' albo treść błędu do pokazania.
+export async function utworzPdfAnkiety(id: string): Promise<string> {
+	const w = await wywolajApi<{ path: string }>('POST', '/api/renewals/pdf-ankiety', { id });
+	return w.ok ? '' : `Nie udało się utworzyć PDF ankiety. ${w.message}`.trim();
 }
 
 // „Pobierz” dla PDF APK: jak otworzPdfApk (serwer tworzy brakujący plik), ale plik trafia na dysk. Zwraca '' albo treść błędu.

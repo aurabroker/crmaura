@@ -3,7 +3,7 @@
 // (<id odnowienia>-<podpis HMAC>) jest jedynym uprawnieniem.
 
 import type { Apk, Ankieta, Decyzja, Firma, RodzajWniosku, TypZalacznika, Wniosek } from './program';
-import type { Podpis } from './podpis';
+import type { Podpis, PodpisAnkiety } from './podpis';
 import type { Zgody } from './zgody';
 
 export type StatusOdnowienia = 'utworzony' | 'wyslany' | 'otwarty' | 'apk' | 'zlozony' | 'wygasl' | 'anulowany';
@@ -65,6 +65,9 @@ export type WidokOdnowienia =
 			zgody: Zgody | null;
 			// Czas podpisu pod APK (albo odmową) — po podpisie klient podpisuje ponownie tylko przy poprawkach.
 			podpis_apk_at: string | null;
+			// Zgoda RODO podpisana razem z APK. APK podpisana przed dodaniem zgody RODO jej nie ma — wtedy klient
+			// zaznacza ją przy wysłaniu wniosku.
+			rodo_apk: boolean;
 			// Pierwsza polisa: dane firmy z kartoteki do podpowiedzi we wniosku i okno dat początku ochrony
 			// (od jutra do 90 dni, w czasie polskim). Przy odnowieniu null.
 			firma: Firma | null;
@@ -72,15 +75,21 @@ export type WidokOdnowienia =
 	  };
 
 // POST /api/odnowienie/[token] — jedno z działań. APK (albo odmowa) i wniosek idą z podpisem klienta
-// (palcem / rysikiem / myszą, format w ./podpis); zgody marketingowe klient podpisuje razem z APK.
+// (palcem / rysikiem / myszą, format w ./podpis); zgody marketingowe i zgodę RODO klient podpisuje razem z APK.
+// rodo: pole zgody RODO (domyślnie zaznaczone; false — serwer odmawia z komunikatem RODO_BRAK).
 export type Dzialanie =
-	| { akcja: 'apk'; apk: Apk; zgody: Zgody; podpis: Podpis }
-	| { akcja: 'apk_odmowa'; potwierdzenie: true; zgody: Zgody; podpis: Podpis }
+	| { akcja: 'apk'; apk: Apk; zgody: Zgody; rodo: boolean; podpis: Podpis }
+	| { akcja: 'apk_odmowa'; potwierdzenie: true; zgody: Zgody; rodo: boolean; podpis: Podpis }
 	// Jednorazowy adres do wgrania pliku prosto do magazynu (supabase-js: uploadToSignedUrl).
 	| { akcja: 'zalacznik_url'; typ: TypZalacznika; nazwa: string; rozmiar: number; mime: string; osoba?: string | null; osoba_nazwa?: string | null; zabieg?: string | null }
 	| { akcja: 'zalacznik_usun'; id: string }
-	| { akcja: 'zloz'; wniosek: Wniosek; ankieta: Ankieta | null; podpis: Podpis };
+	// Podgląd podpisu spod APK do pytania w kroku ankiety (sam obraz — przebieg ruchu ręki zostaje w CRM).
+	| { akcja: 'podpis_apk_podglad' }
+	// Przy ankiecie: podpis pod ankietą (własny albo ten sam co pod APK) i zgoda RODO zaznaczona przy nim.
+	// rodo — tylko gdy APK podpisano przed dodaniem zgody RODO (rodo_apk false).
+	| { akcja: 'zloz'; wniosek: Wniosek; ankieta: Ankieta | null; podpis: Podpis; podpis_ankiety?: PodpisAnkiety | null; rodo_ankieta?: boolean; rodo?: boolean };
 
+export type OdpowiedzPodpisApk = { png: string | null; podpisano_at: string | null };
 export type OdpowiedzZalacznikUrl = { id: string; path: string; token: string; zalacznik: Zalacznik };
 export type OdpowiedzZloz = { ok: true; decyzja: Decyzja; skladka_nowa: number | null; wycena_indywidualna: boolean };
 export type OdpowiedzBlad = { message: string; bledy?: string[] };

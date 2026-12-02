@@ -273,7 +273,14 @@ export type Ankieta = {
 	zgoda_klientow: 'tak' | 'nie';
 	osoby: { imie_nazwisko: string; kwalifikacje: string; doswiadczenie: string }[];
 	oswiadczenie: boolean;
+	// Ankieta podpisana elektronicznie: brzmienie oświadczenia i zgoda RODO z chwili podpisu (dopisuje serwer,
+	// część podpisanej treści). Ankiety do podpisu odręcznego i sprzed tej zmiany ich nie mają.
+	oswiadczenie_tresc?: string;
+	zgoda_rodo?: ZgodaRodo;
 };
+
+/** Zgoda RODO z brzmieniem i wersją z chwili podpisu (renewals/zgody.ts: zgodaRodo). */
+export type ZgodaRodo = { zgoda: true; wersja: string; tresc: string };
 
 // Dane firmy podane przez klienta we wniosku o pierwszą polisę (podpowiedziane z kartoteki, klient poprawia).
 export type Firma = { nazwa: string; nip: string; regon: string; ulica: string; kod: string; miasto: string; email: string; telefon: string };
@@ -281,7 +288,9 @@ export type Firma = { nazwa: string; nip: string; regon: string; ulica: string; 
 // zabiegi wymagające ankiety, osoby i dokumenty, rodzaj gabinetu i liczba osób przy odmowie APK) są w `zmiany`
 // — tak samo jak przy odnowieniu ze zmianami, więc PDF, e-maile i panel CRM czytają je jedną drogą.
 export type NowaPolisa = { firma: Firma; ochrona_od: string; oswiadczenia: boolean };
-export type Wniosek = { decyzja: Decyzja; zmiany: Zmiany | null; nie_powod: string; potwierdzenie_nie: boolean; nowa?: NowaPolisa | null };
+// zgoda_rodo: zgoda RODO zaznaczona przy wysłaniu wniosku, gdy APK podpisano przed dodaniem zgody RODO
+// (dopisuje serwer; część treści podpisanej pod wnioskiem).
+export type Wniosek = { decyzja: Decyzja; zmiany: Zmiany | null; nie_powod: string; potwierdzenie_nie: boolean; nowa?: NowaPolisa | null; zgoda_rodo?: ZgodaRodo };
 
 // Pierwsza polisa: ochrona od jutra najwcześniej, najdalej za 90 dni; link ważny 30 dni.
 export const NOWA_OCHRONA_OD_MIN_DNI = 1;

@@ -241,6 +241,20 @@ z załącznikami (dyplom, certyfikat szkolenia z ostatnich 12 miesięcy, wzory z
 - **Reguły programu** (taryfa, listy zabiegów, pytania APK, walidacja, wycena): `src/lib/renewals/program.ts` — wspólne
   dla strony i serwera. Wyższa suma: składka z tabeli programu wg rodzaju gabinetu (z APK) i liczby osób (+25% przy 6–8,
   powyżej 8 — wycena indywidualna); ochrona prawna +92 zł.
+- **Podpisy klienta** (`crm_renewal_podpisy`, zwykły podpis elektroniczny: obraz, przebieg ruchu, IP, skrót SHA-256 treści):
+  pod APK (albo odmową) ze zgodami, pod wnioskiem i — przy zabiegach z ankietą — pod ankietą ERGO Hestia (zakres `ankieta`).
+  W kroku ankiety klient wybiera, czy wstawić ten sam podpis, który złożył pod APK (serwer kopiuje wiersz `apk` przy złożeniu,
+  `zrodlo = 'apk'`), czy podpisać ankietę osobno (`zrodlo = 'wlasny'`); `crm_renewals.podpis_ankiety_at`. Skróty treści liczy
+  `skrotDla` w `src/lib/server/podpis.ts` (testy „golden” pilnują, że stare podpisy APK i wniosku dalej się zgadzają).
+  PDF ankiety dla ubezpieczyciela ma podpis zamiast kropkowanej linii; e-maile nie proszą o wydruk i skan. Strona otwarta
+  przed tą zmianą (bez pola `podpis_ankiety`) idzie dawną ścieżką papierową.
+- **Zgoda RODO** (`src/lib/renewals/zgody.ts`): pole domyślnie zaznaczone przy podpisie APK (i odmowy), przy podpisie ankiety
+  oraz — gdy APK podpisano przed tą zmianą — przy wysłaniu wniosku. Odznaczenie: komunikat „Bez zgody … nie możemy zawrzeć
+  polisy” i krok nie idzie dalej (serwer sprawdza to samo). Zapis: `crm_zgody` (`kanal = 'rodo'`, brzmienie i wersja),
+  karta klienta `rodo_zgoda` / `rodo_data` / `rodo_kanal = 'formularz online'`, migawka w podpisanej treści.
+  Migracja: `supabase/migrations/20261202144540_podpis_ankiety_rodo.sql` (zastosowana na produkcji 02.12.2026).
+- **PDF ankiety na żądanie**: gdy PDF ankiety nie powstał przy złożeniu, panel wniosku w CRM pokazuje „Utwórz PDF ankiety”
+  (`/api/renewals/pdf-ankiety`, `pdfAnkietyNaZadanie`) — z podpisem klienta po sprawdzeniu skrótu.
 - **Po złożeniu**: PDF (`renewalDocs.ts`, czcionka Roboto) w `renewal-files/<tenant>/<id>/wniosek-odnowienia.pdf`, e-mail do
   klienta i do biura (`RENEWAL_OFFICE_EMAIL`, domyślnie odnowienia@auraexpert.pl) z PDF i załącznikami, zadanie w CRM dla
   opiekuna klienta. Dziennik: `crm_renewal_events` (otwarcie, APK/odmowa z IP i przeglądarką, złożenie, wysyłki, błędy).

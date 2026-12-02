@@ -3,7 +3,8 @@ import { newServerPdf } from '$lib/server/pdf';
 import { rysujLogo } from '$lib/server/pdfLogo';
 import type { PodpisPdf } from '$lib/server/podpis';
 import { okresNowyWniosku, opObecnie, type RenewalRow } from '$lib/server/renewals';
-import { ZGODA_TYTUL, ZGODY, opisZgody, type KanalZgody } from '$lib/renewals/zgody';
+import { ZGODA_RODO_TYTUL, ZGODA_TYTUL, ZGODY, opisZgody, type KanalZgody } from '$lib/renewals/zgody';
+import type { ZrodloPodpisu } from '$lib/renewals/podpis';
 import { stopkaHtml, stopkaTekst } from '$lib/renewals/dystrybutor';
 import {
 	APK_ODPOWIEDZI,
@@ -401,58 +402,72 @@ export function odpowiedziApk(apk: Apk): [string, string][] {
 
 // PDF ankiety nie powstał przy złożeniu (blad_pdf_ankiety) — e-mail do biura i zadanie dla doradcy.
 export const BRAK_PDF_ANKIETY =
-	'PDF ankiety nie powstał — wyślij klientowi ankietę do podpisu ręcznie (odpowiedzi klienta są na karcie polisy w sekcji „Ankieta Ergo Hestii”).';
+	'PDF ankiety nie powstał — na karcie wniosku w CRM kliknij „Utwórz PDF ankiety” i wyślij klientowi ankietę do podpisu (odpowiedzi klienta są w sekcji „Ankieta Ergo Hestii”).';
+// To samo przy ankiecie podpisanej elektronicznie: podpis klienta jest w CRM, klient nie musi niczego drukować.
+export const BRAK_PDF_ANKIETY_PODPISANEJ =
+	'PDF podpisanej ankiety nie powstał — klient podpisał ankietę elektronicznie (podpis i odpowiedzi są w CRM). Na karcie wniosku kliknij „Utwórz PDF ankiety” i wyślij PDF klientowi; nie proś o podpis odręczny.';
 
-// ankietaWZalaczniku: PDF ankiety Ergo Hestii (osobny dokument do podpisu) dołączony do e-maila.
+const ZRODLO_PODPISU_ANKIETY: Record<ZrodloPodpisu, string> = {
+	wlasny: 'podpis złożony pod ankietą',
+	apk: 'ten sam podpis co pod APK, na wybór klienta'
+};
+
+/** Akapit o ankiecie w potwierdzeniu dla klienta: podpisana elektronicznie albo do podpisu odręcznego. */
+function akapitAnkiety(podpisana: boolean, pdf: boolean): string {
+	const wstep = 'Zabiegi, które wskazano, wymagają ankiety ERGO Hestia.';
+	if (podpisana) {
+		return pdf
+			? `${wstep} Ankieta została podpisana elektronicznie w formularzu — przesyłamy ją w załączniku jako osobny PDF „Ankieta ERGO Hestia”. Nie musisz jej drukować ani odsyłać.`
+			: `${wstep} Ankieta została podpisana elektronicznie w formularzu — PDF ankiety prześlemy w osobnej wiadomości. Nie musisz jej drukować ani odsyłać.`;
+	}
+	return pdf
+		? `${wstep} Ankieta to osobny PDF „Ankieta ERGO Hestia” w załączniku — wydrukuj go, podpisz ankietę i odeślij jej skan na ${KONTAKT} (wystarczy odpowiedzieć na tę wiadomość). Bez podpisanej ankiety ubezpieczyciel nie obejmie tych zabiegów ochroną.`
+		: `${wstep} PDF ankiety do podpisu prześlemy w osobnej wiadomości — wydrukuj go, podpisz i odeślij skan na ${KONTAKT}. Bez podpisanej ankiety ubezpieczyciel nie obejmie tych zabiegów ochroną.`;
+}
+
+// ankietaWZalaczniku: PDF ankiety Ergo Hestii (osobny dokument) dołączony do e-maila. Ankieta podpisana
+// elektronicznie (podpis_ankiety_at) — bez prośby o wydruk i skan.
 export function mailPotwierdzenie(r: RenewalRow, apkWZalaczniku = false, ankietaWZalaczniku = !!r.ankieta) {
 	const nowy = nowyOkres(r);
 	const ankieta = !!r.ankieta;
 	const ankietaPdf = ankieta && ankietaWZalaczniku;
+	const ankietaPodpisana = ankieta && !!r.podpis_ankiety_at;
 	const nowa = nowaPolisa(r);
 	const akapity: string[] = [];
 	if (nowa && r.decyzja === 'nowa') {
 		akapity.push(`przyjęliśmy wniosek o ubezpieczenie OC gabinetu dla ${r.klient_nazwa}. Doradca sprawdzi wniosek, potwierdzi składkę i przygotuje certyfikat na okres ${data(nowy.od)}–${data(nowy.do)}.`);
-		if (ankieta) {
-			akapity.push(
-				ankietaPdf
-					? `Zabiegi, które wskazano, wymagają ankiety ERGO Hestia. Ankieta to osobny PDF „Ankieta ERGO Hestia” w załączniku — wydrukuj go, podpisz ankietę i odeślij jej skan na ${KONTAKT} (wystarczy odpowiedzieć na tę wiadomość). Bez podpisanej ankiety ubezpieczyciel nie obejmie tych zabiegów ochroną.`
-					: `Zabiegi, które wskazano, wymagają ankiety ERGO Hestia. PDF ankiety do podpisu prześlemy w osobnej wiadomości — wydrukuj go, podpisz i odeślij skan na ${KONTAKT}. Bez podpisanej ankiety ubezpieczyciel nie obejmie tych zabiegów ochroną.`
-			);
-		}
+		if (ankieta) akapity.push(akapitAnkiety(ankietaPodpisana, ankietaPdf));
 	} else if (nowa) {
 		akapity.push(`przyjęliśmy informację, że nie wnioskujesz o ubezpieczenie OC gabinetu dla ${r.klient_nazwa}. Jeśli zmienisz zdanie, odpowiedz na tę wiadomość — przygotujemy nowy wniosek.`);
 	} else if (r.decyzja === 'bez_zmian') {
 		akapity.push(`przyjęliśmy wniosek o odnowienie ubezpieczenia OC bez zmian dla ${r.klient_nazwa}. Przygotujemy odnowienie certyfikatu na okres ${data(nowy.od)}–${data(nowy.do)}.`);
 	} else if (r.decyzja === 'zmiany') {
 		akapity.push(`przyjęliśmy wniosek o odnowienie ubezpieczenia OC ze zmianami dla ${r.klient_nazwa}. Doradca sprawdzi zmiany i potwierdzi zakres oraz składkę przed wystawieniem certyfikatu na okres ${data(nowy.od)}–${data(nowy.do)}.`);
-		if (ankieta) {
-			akapity.push(
-				ankietaPdf
-					? `Zabiegi, które wskazano, wymagają ankiety ERGO Hestia. Ankieta to osobny PDF „Ankieta ERGO Hestia” w załączniku — wydrukuj go, podpisz ankietę i odeślij jej skan na ${KONTAKT} (wystarczy odpowiedzieć na tę wiadomość). Bez podpisanej ankiety ubezpieczyciel nie obejmie tych zabiegów ochroną.`
-					: `Zabiegi, które wskazano, wymagają ankiety ERGO Hestia. PDF ankiety do podpisu prześlemy w osobnej wiadomości — wydrukuj go, podpisz i odeślij skan na ${KONTAKT}. Bez podpisanej ankiety ubezpieczyciel nie obejmie tych zabiegów ochroną.`
-			);
-		}
+		if (ankieta) akapity.push(akapitAnkiety(ankietaPodpisana, ankietaPdf));
 	} else {
 		akapity.push(`przyjęliśmy informację o rezygnacji z odnowienia ubezpieczenia OC dla ${r.klient_nazwa}. Ochrona kończy się ${data(r.okres_do)} — od tego dnia gabinet nie ma ubezpieczenia OC w programie.`);
 		akapity.push('Jeśli zmienisz zdanie, odpowiedz na tę wiadomość — przygotujemy odnowienie.');
 	}
-	// Załączniki: PDF wniosku, PDF APK (gdy nie poszedł wcześniej) i PDF ankiety Ergo Hestii (do podpisu).
-	const pliki = ['PDF z treścią wniosku', ...(apkWZalaczniku ? ['PDF analizy potrzeb (APK)'] : []), ...(ankietaPdf ? ['PDF ankiety ERGO Hestia do podpisu'] : [])];
+	// Załączniki: PDF wniosku, PDF APK (gdy nie poszedł wcześniej) i PDF ankiety Ergo Hestii.
+	const plikAnkiety = ankietaPodpisana ? 'PDF ankiety ERGO Hestia (podpisanej elektronicznie)' : 'PDF ankiety ERGO Hestia do podpisu';
+	const pliki = ['PDF z treścią wniosku', ...(apkWZalaczniku ? ['PDF analizy potrzeb (APK)'] : []), ...(ankietaPdf ? [plikAnkiety] : [])];
 	akapity.push(
 		(pliki.length === 1 ? 'W załączniku przesyłamy PDF z treścią wniosku.' : `W załącznikach przesyłamy ${pliki.slice(0, -1).join(', ')} i ${pliki[pliki.length - 1]}.`) +
 			(apkWZalaczniku ? '' : ' Analizę potrzeb (APK) wysłaliśmy wcześniej osobnym e-mailem.')
 	);
+	// Dopisek w temacie i ramka „Do zrobienia” tylko przy ankiecie do podpisu odręcznego.
+	const doPodpisu = ankieta && !ankietaPodpisana;
 	const temat = nowa
 		? r.decyzja === 'nie'
 			? `Rezygnacja z ubezpieczenia OC — ${r.klient_nazwa ?? ''}`
-			: `Wniosek o ubezpieczenie OC przyjęty — ${r.klient_nazwa ?? ''}${ankieta ? ' (ankieta do podpisu)' : ''}`
+			: `Wniosek o ubezpieczenie OC przyjęty — ${r.klient_nazwa ?? ''}${doPodpisu ? ' (ankieta do podpisu)' : ''}`
 		: r.decyzja === 'nie'
 			? `Rezygnacja z odnowienia ubezpieczenia OC — certyfikat ${r.nr_polisy ?? ''}`
-			: `Wniosek o odnowienie ubezpieczenia OC przyjęty — certyfikat ${r.nr_polisy ?? ''}${ankieta ? ' (ankieta do podpisu)' : ''}`;
+			: `Wniosek o odnowienie ubezpieczenia OC przyjęty — certyfikat ${r.nr_polisy ?? ''}${doPodpisu ? ' (ankieta do podpisu)' : ''}`;
 	const html = ramka(r.decyzja === 'nie' ? 'Rezygnacja przyjęta' : 'Wniosek przyjęty', `
     <p style="margin:0 0 14px;">Dzień dobry,</p>
     ${akapity.map((a) => `<p style="margin:0 0 14px;">${esc(a)}</p>`).join('\n    ')}
-    ${ankieta ? `<p style="margin:0 0 14px;padding:12px 14px;background:#fff1f2;border:1px solid #fecdd3;border-radius:6px;"><strong>Do zrobienia:</strong> wydrukuj, podpisz i odeślij skan ankiety (${ankietaPdf ? 'osobny PDF „Ankieta ERGO Hestia” w załączniku' : 'PDF „Ankieta ERGO Hestia” prześlemy osobno'}).</p>` : ''}`);
+    ${doPodpisu ? `<p style="margin:0 0 14px;padding:12px 14px;background:#fff1f2;border:1px solid #fecdd3;border-radius:6px;"><strong>Do zrobienia:</strong> wydrukuj, podpisz i odeślij skan ankiety (${ankietaPdf ? 'osobny PDF „Ankieta ERGO Hestia” w załączniku' : 'PDF „Ankieta ERGO Hestia” prześlemy osobno'}).</p>` : ''}`);
 	const tekst = ['Dzień dobry,', '', ...akapity, '', STOPKA].join('\n');
 	return { temat, html, tekst };
 }
@@ -469,15 +484,43 @@ export function sygnalyApk(r: RenewalRow): string[] {
 	return s;
 }
 
-// ankietaPdf: czy PDF ankiety powstał (jest w CRM i poszedł do klienta). Gdy nie — biuro wysyła ankietę samo.
-export function mailBiuro(r: RenewalRow, linki: { polisa: string; klient: string }, kto: { ip: string | null }, ankietaPdf = !!r.ankieta) {
+/** „podpisana elektronicznie 02.12.2026, 14:05 (ten sam podpis co pod APK, na wybór klienta)”. */
+export const opisPodpisuAnkiety = (at: string, zrodlo: ZrodloPodpisu | null) =>
+	`podpisana elektronicznie ${dataGodzina(at)} (${ZRODLO_PODPISU_ANKIETY[zrodlo ?? 'wlasny']})`;
+
+/** Stan ankiety ERGO Hestia dla biura (jeden tekst w e-mailu HTML i tekstowym). */
+export function stanAnkiety(r: Pick<RenewalRow, 'ankieta' | 'podpis_ankiety_at'>, ankietaPdf: boolean, zrodlo: ZrodloPodpisu | null): string {
+	if (r.podpis_ankiety_at) {
+		const jak = opisPodpisuAnkiety(r.podpis_ankiety_at, zrodlo);
+		return ankietaPdf ? `${jak} — PDF ankiety z podpisem jest w CRM.` : `${jak}. ${BRAK_PDF_ANKIETY_PODPISANEJ}`;
+	}
+	return ankietaPdf ? 'do podpisu odręcznego — czekamy na podpisany egzemplarz od klienta.' : BRAK_PDF_ANKIETY;
+}
+
+/** Zgoda RODO na wniosku: podpisana z APK albo zaznaczona przy wysłaniu wniosku (wnioski sprzed zgody — null). */
+export const zgodaRodoWniosku = (r: Pick<RenewalRow, 'zgody' | 'wniosek'>) => r.zgody?.rodo ?? r.wniosek?.zgoda_rodo ?? null;
+
+// ankietaPdf: czy PDF ankiety powstał (jest w CRM i poszedł do klienta). Gdy nie — biuro wysyła ankietę samo
+// (ankieta do podpisu odręcznego) albo zgłasza błąd (ankieta podpisana elektronicznie).
+// zrodloPodpisuAnkiety: źródło podpisu pod ankietą (własny albo ten sam co pod APK) — do opisu dla biura.
+export function mailBiuro(
+	r: RenewalRow,
+	linki: { polisa: string; klient: string },
+	kto: { ip: string | null },
+	ankietaPdf = !!r.ankieta,
+	zrodloPodpisuAnkiety: ZrodloPodpisu | null = null
+) {
 	const nowa = nowaPolisa(r);
 	const zmiany = [...(nowa ? opisNowej(r.wniosek) : []), ...opisZmian(r.wniosek, r.apk_odmowa ? null : r.apk, r.ankieta, r.rodzaj), ...sygnalyApk(r)];
 	const ankietaBezPdf = !!r.ankieta && !ankietaPdf;
+	const ankietaPodpisana = !!r.ankieta && !!r.podpis_ankiety_at;
+	const rodo = zgodaRodoWniosku(r);
 	const nowy = nowyOkres(r);
+	// „— ANKIETA” zostaje w temacie (filtry skrzynki biura); przy podpisie elektronicznym z dopiskiem.
+	const dopisekAnkiety = r.ankieta ? (ankietaPodpisana ? ' — ANKIETA (podpisana)' : ' — ANKIETA') : '';
 	const temat = nowa
-		? `[Pierwsza polisa] ${decyzjaTekst(r)} — ${r.klient_nazwa}${r.ankieta ? ' — ANKIETA' : ''}`
-		: `[Odnowienie] ${decyzjaTekst(r)} — ${r.klient_nazwa} — cert. ${r.nr_polisy ?? '—'}${r.ankieta ? ' — ANKIETA' : ''}`;
+		? `[Pierwsza polisa] ${decyzjaTekst(r)} — ${r.klient_nazwa}${dopisekAnkiety}`
+		: `[Odnowienie] ${decyzjaTekst(r)} — ${r.klient_nazwa} — cert. ${r.nr_polisy ?? '—'}${dopisekAnkiety}`;
 	const wiersze: [string, string][] = [
 		['Klient', r.klient_nazwa ?? '—'],
 		...(nowa
@@ -486,11 +529,20 @@ export function mailBiuro(r: RenewalRow, linki: { polisa: string; klient: string
 		['Decyzja', decyzjaTekst(r)],
 		['Składka', opisSkladki(r)],
 		['APK', r.apk_odmowa ? 'klient odmówił wypełnienia APK' : 'wypełniona'],
+		...(rodo ? ([['Zgoda RODO', `tak — ${rodo === r.zgody?.rodo ? 'podpisana razem z APK' : 'zaznaczona przy wysłaniu wniosku'} (formularz online)`]] as [string, string][]) : []),
 		...(nowa ? [] : ([['Ochrona prawna w obecnym certyfikacie', opObecnie(r) ? 'tak (zostaje)' : 'nie']] as [string, string][])),
 		['Złożono', `${dataGodzina(r.zlozono_at)}${kto.ip ? `, IP ${kto.ip}` : ''}`],
 		...(r.wniosek?.nie_powod ? ([['Powód rezygnacji', r.wniosek.nie_powod]] as [string, string][]) : []),
-		...(ankietaBezPdf ? ([['Ankieta ERGO Hestia', BRAK_PDF_ANKIETY]] as [string, string][]) : []),
-		['Dokumenty w CRM', ['PDF analizy potrzeb (APK)', 'PDF wniosku', ...(r.ankieta && ankietaPdf ? ['PDF ankiety ERGO Hestia (do podpisu klienta)'] : []), ...(r.zalaczniki?.length ? [`załączniki klienta: ${r.zalaczniki.length}`] : [])].join(', ')],
+		...(r.ankieta ? ([['Ankieta ERGO Hestia', stanAnkiety(r, ankietaPdf, zrodloPodpisuAnkiety)]] as [string, string][]) : []),
+		[
+			'Dokumenty w CRM',
+			[
+				'PDF analizy potrzeb (APK)',
+				'PDF wniosku',
+				...(r.ankieta && ankietaPdf ? [ankietaPodpisana ? 'PDF ankiety ERGO Hestia (podpisanej elektronicznie)' : 'PDF ankiety ERGO Hestia (do podpisu klienta)'] : []),
+				...(r.zalaczniki?.length ? [`załączniki klienta: ${r.zalaczniki.length}`] : [])
+			].join(', ')
+		],
 		...(r.zalaczniki?.length ? ([['Załączniki klienta', r.zalaczniki.map((z) => `${opisZalacznika(z, r.wniosek?.zmiany?.wykonawcy)}: ${z.nazwa}`).join('; ')]] as [string, string][]) : [])
 	];
 	const naglowekZmian = nowa ? 'Dane wniosku:' : 'Zmiany i uwagi:';
@@ -499,7 +551,15 @@ export function mailBiuro(r: RenewalRow, linki: { polisa: string; klient: string
       ${wiersze.map(([k, v]) => `<tr><td style="padding:6px 10px 6px 0;font-weight:600;color:#475569;vertical-align:top;white-space:nowrap;">${esc(k)}</td><td style="padding:6px 0;">${esc(v)}</td></tr>`).join('\n      ')}
     </table>
     ${zmiany.length ? `<p style="margin:0 0 6px;font-weight:600;">${naglowekZmian}</p><ul style="margin:0 0 14px;padding-left:20px;">${zmiany.map((z) => `<li>${esc(z)}</li>`).join('')}</ul>` : ''}
-    ${r.ankieta ? `<p style="margin:0 0 14px;color:#be123c;font-weight:600;">${ankietaBezPdf ? `${esc(BRAK_PDF_ANKIETY)}${r.email ? ' W potwierdzeniu napisaliśmy klientowi, że PDF ankiety prześlemy w osobnej wiadomości.' : ''}` : 'Klient wypełnił ankietę Ergo Hestii — czekamy na podpisany egzemplarz.'}</p>` : ''}
+    ${
+			!r.ankieta
+				? ''
+				: ankietaPodpisana && !ankietaBezPdf
+					? `<p style="margin:0 0 14px;color:#047857;font-weight:600;">Klient podpisał ankietę Ergo Hestii elektronicznie — PDF ankiety z podpisem jest w CRM.</p>`
+					: ankietaPodpisana
+						? `<p style="margin:0 0 14px;color:#be123c;font-weight:600;">${esc(BRAK_PDF_ANKIETY_PODPISANEJ)}${r.email ? ' W potwierdzeniu napisaliśmy klientowi, że PDF ankiety prześlemy w osobnej wiadomości.' : ''}</p>`
+						: `<p style="margin:0 0 14px;color:#be123c;font-weight:600;">${ankietaBezPdf ? `${esc(BRAK_PDF_ANKIETY)}${r.email ? ' W potwierdzeniu napisaliśmy klientowi, że PDF ankiety prześlemy w osobnej wiadomości.' : ''}` : 'Klient wypełnił ankietę Ergo Hestii — czekamy na podpisany egzemplarz.'}</p>`
+		}
     <p style="margin:0 0 6px;">Pliki (PDF APK, PDF wniosku${r.ankieta && ankietaPdf ? ', PDF ankiety ERGO Hestia' : ''} i załączniki klienta) są w CRM — bez załączników w tej wiadomości:</p>
     ${przycisk(linki.polisa, nowa ? 'Otwórz wniosek na karcie klienta' : 'Otwórz wniosek na karcie polisy')}
     <p style="margin:0 0 14px;"><a href="${esc(linki.klient)}" style="color:#2a3b69;">Karta klienta → Załączniki</a></p>`);
@@ -668,13 +728,25 @@ export async function pdfWniosku(event: PdfEvent, r: RenewalRow, kto: { ip: stri
 	);
 	y = lastY() + 8;
 
-	// Ankieta Ergo Hestii to osobny dokument do podpisu (pdfAnkieta) — tu tylko informacja.
+	// Ankieta Ergo Hestii to osobny dokument (pdfAnkieta) z własnym podpisem — tu tylko informacja.
 	if (r.ankieta) {
 		y = naglowek('Ankieta ERGO Hestia', y);
 		tabela(
-			[['Ankieta', `Wypełniona elektronicznie ${dataGodzina(r.zlozono_at)} — osobny dokument „Ankieta ERGO Hestia” (PDF) do wydruku, podpisu Ubezpieczonego i odesłania skanu.`]],
+			[[
+				'Ankieta',
+				r.podpis_ankiety_at
+					? `Wypełniona i podpisana elektronicznie ${dataGodzina(r.podpis_ankiety_at)} — osobny dokument „Ankieta ERGO Hestia” (PDF) z podpisem Ubezpieczonego.`
+					: `Wypełniona elektronicznie ${dataGodzina(r.zlozono_at)} — osobny dokument „Ankieta ERGO Hestia” (PDF) do wydruku, podpisu Ubezpieczonego i odesłania skanu.`
+			]],
 			y
 		);
+		y = lastY() + 8;
+	}
+
+	// Zgoda RODO zaznaczona przy wysłaniu wniosku (APK podpisana przed dodaniem zgody RODO) — część podpisanej treści.
+	if (r.wniosek?.zgoda_rodo) {
+		y = naglowek(ZGODA_RODO_TYTUL, y);
+		tabela([['Zgoda', `TAK — ${r.wniosek.zgoda_rodo.tresc}`]], y);
 		y = lastY() + 8;
 	}
 
@@ -797,6 +869,12 @@ export async function pdfApk(
 			y
 		);
 		y = lastY() + 8;
+		// Zgoda RODO w brzmieniu z chwili podpisu (APK sprzed zgody RODO — bez tej sekcji).
+		if (z.rodo) {
+			y = naglowek(ZGODA_RODO_TYTUL, y);
+			tabela([['Zgoda', `TAK — ${z.rodo.tresc}`]], y);
+			y = lastY() + 8;
+		}
 	}
 	const czego = nowa ? 'wniosku o ubezpieczenie' : 'odnowienia';
 	y = blokPodpisu(doc, font, y, o.podpis, odmowa ? `${czego} (odmowa wypełnienia APK i zgody)` : `${czego} (analiza potrzeb i zgody)`);
@@ -844,10 +922,26 @@ const CZERWIEN_ERGO: [number, number, number] = [176, 18, 38];
 // Układ jak w formularzu „Ankieta ubezpieczeniowa do Programu Ubezpieczenia OC … dla gabinetów kosmetologicznych”:
 // 1. informacje ogólne, 2. zabiegi (wszystkie pozycje z kwadratem — zaznaczone te z wniosku), 3. osoby,
 // oświadczenie i miejsce na podpis. Starsze ankiety nie mają NIP, REGON ani innych zabiegów — „—”.
-export async function pdfAnkieta(event: PdfEvent, r: RenewalRow, _kto: { ip: string | null; ua: string | null }): Promise<Uint8Array> {
+// Ankieta podpisana elektronicznie: zamiast kropkowanej linii obraz podpisu Ubezpieczonego, data, zgoda RODO
+// i skrót SHA-256 podpisanej treści. apk_podpisano_at — przy podpisie wstawionym spod APK: kiedy go złożono.
+// apk_odmowa — podpis wstawiony spod odmowy wypełnienia APK (notka w PDF mówi wtedy o oświadczeniu o odmowie).
+export type PodpisAnkietyPdf = NonNullable<PodpisPdf> & { apk_podpisano_at?: string | null; apk_odmowa?: boolean };
+
+export async function pdfAnkieta(
+	event: PdfEvent,
+	r: RenewalRow,
+	_kto: { ip: string | null; ua: string | null },
+	o: { podpis?: PodpisAnkietyPdf | null } = {}
+): Promise<Uint8Array> {
 	if (!r.ankieta) throw new Error('Wniosek nie ma ankiety.');
+	// Ankieta podpisana elektronicznie nie może trafić do ubezpieczyciela z pustym miejscem na podpis.
+	if (r.podpis_ankiety_at && !o.podpis) throw new Error('Brak podpisu klienta pod ankietą podpisaną elektronicznie.');
+	const podpis = r.podpis_ankiety_at ? (o.podpis ?? null) : null;
 	// Bez IP klienta: ankieta idzie do ubezpieczyciela, a IP zostaje w PDF wniosku i w dzienniku CRM.
-	return rysujAnkiete(event, r, r.ankieta, `Ankieta do wniosku ${r.id} · wypełniona elektronicznie ${dataGodzina(r.zlozono_at)}`, false);
+	const stopka = podpis
+		? `Ankieta do wniosku ${r.id} · wypełniona i podpisana elektronicznie ${dataGodzina(podpis.podpisano_at)}`
+		: `Ankieta do wniosku ${r.id} · wypełniona elektronicznie ${dataGodzina(r.zlozono_at)}`;
+	return rysujAnkiete(event, r, r.ankieta, stopka, false, podpis);
 }
 
 const ANKIETA_PUSTA: Ankieta = { ubezpieczajacy: '', ubezpieczony: '', data_rozpoczecia: '', liczba_zatrudnionych: '', nip: '', regon: '', szkodowosc: '', inne_zabiegi: '', jak_dlugo: '', zgoda_klientow: 'tak', osoby: [], oswiadczenie: false };
@@ -863,7 +957,14 @@ export async function pdfAnkietaPusta(event: PdfEvent): Promise<Uint8Array> {
 	return rysujAnkiete(event, { program: null, wniosek: null, zalaczniki: [] }, ANKIETA_PUSTA, stopka, true);
 }
 
-async function rysujAnkiete(event: PdfEvent, r: Pick<RenewalRow, 'program' | 'wniosek' | 'zalaczniki'>, a: Ankieta, stopka: string, pusta: boolean): Promise<Uint8Array> {
+async function rysujAnkiete(
+	event: PdfEvent,
+	r: Pick<RenewalRow, 'program' | 'wniosek' | 'zalaczniki'>,
+	a: Ankieta,
+	stopka: string,
+	pusta: boolean,
+	podpis: PodpisAnkietyPdf | null = null
+): Promise<Uint8Array> {
 	const { doc, autoTable, font } = await newServerPdf(event);
 	const L = 14;
 	const SZER = 182;
@@ -1030,11 +1131,24 @@ async function rysujAnkiete(event: PdfEvent, r: Pick<RenewalRow, 'program' | 'wn
 	doc.text('*scan dyplomu, certyfikatu powinien stanowić załącznik do niniejszej ankiety', L, y);
 	doc.setTextColor(0);
 
-	// Oświadczenie i podpis — razem na jednej stronie.
+	// Oświadczenie i podpis — razem na jednej stronie. Brzmienie oświadczenia z chwili podpisu (ankieta podpisana
+	// elektronicznie ma je w sobie), inaczej bieżące.
 	doc.setFontSize(9);
-	const oswiadczenie: string[] = doc.splitTextToSize(OSWIADCZENIE_ANKIETY, SZER);
+	const oswiadczenie: string[] = doc.splitTextToSize(a.oswiadczenie_tresc || OSWIADCZENIE_ANKIETY, SZER);
+	const rodo: string[] = podpis && a.zgoda_rodo ? doc.splitTextToSize(`${ZGODA_RODO_TYTUL}: TAK. ${a.zgoda_rodo.tresc}`, SZER) : [];
+	// Podpis elektroniczny: obraz 60×24 mm, linia, data i podpisujący (łamane — nazwa firmy bywa długa), notka ze
+	// skrótem (do 3 linii po 3,2 mm).
+	const SZER_PODPISU = 60;
+	const WYS_PODPISU = SZER_PODPISU / 2.5;
+	let kto: string[] = [];
+	if (podpis) {
+		doc.setFontSize(8);
+		kto = doc.splitTextToSize(`${dataGodzina(podpis.podpisano_at)} (czas polski) · ${wartosc(a.ubezpieczony)} — podpis Ubezpieczonego złożony elektronicznie`, SZER);
+		doc.setFontSize(9);
+	}
+	const miejsceNaPodpis = podpis ? 6 + WYS_PODPISU + 1 + 4.5 + kto.length * 3.6 + 3 * 3.2 : 32;
 	y += 9;
-	if (y + 6 + oswiadczenie.length * 4.2 + 32 > DOL) {
+	if (y + 6 + oswiadczenie.length * 4.2 + (rodo.length ? 3 + rodo.length * 4.2 : 0) + miejsceNaPodpis > DOL) {
 		doc.addPage();
 		y = 20;
 	}
@@ -1042,16 +1156,53 @@ async function rysujAnkiete(event: PdfEvent, r: Pick<RenewalRow, 'program' | 'wn
 	doc.text('Oświadczenie Ubezpieczonego:', L, y);
 	doc.setFont(font, 'normal');
 	doc.text(oswiadczenie, L, y + 5);
-	y += 5 + oswiadczenie.length * 4.2 + 24;
-	doc.setDrawColor(120);
-	doc.setLineWidth(0.3);
-	doc.setLineDashPattern([0.6, 0.8], 0);
-	doc.line(L, y, 120, y);
-	doc.setLineDashPattern([], 0);
-	doc.setFontSize(8);
-	doc.setTextColor(110);
-	doc.text('Miejscowość, data, czytelny podpis Ubezpieczonego', L, y + 4.5);
-	doc.setTextColor(0);
+	y += 5 + oswiadczenie.length * 4.2;
+	if (rodo.length) {
+		y += 3;
+		doc.text(rodo, L, y);
+		y += rodo.length * 4.2;
+	}
+	if (podpis) {
+		y += 6;
+		try {
+			// 'FAST': obraz skompresowany (bez tego jsPDF wstawia PNG 1000×400 jako surowe piksele, ok. 1,6 MB).
+			doc.addImage(podpis.png, 'PNG', L, y, SZER_PODPISU, WYS_PODPISU, undefined, 'FAST');
+		} catch (e) {
+			console.error('renewals: podpis w PDF ankiety nieczytelny:', (e as Error)?.message ?? e);
+		}
+		y += WYS_PODPISU + 1;
+		doc.setDrawColor(120);
+		doc.setLineWidth(0.3);
+		doc.line(L, y, L + SZER_PODPISU, y);
+		y += 4.5;
+		doc.setFontSize(8);
+		doc.setTextColor(60);
+		doc.text(kto, L, y);
+		y += 4 + (kto.length - 1) * 3.6;
+		doc.setFontSize(7);
+		doc.setTextColor(110);
+		// Podpis spod APK: przy odmowie wypełnienia APK klient podpisał oświadczenie o odmowie — tak to opisujemy.
+		const podCzym = podpis.apk_odmowa ? 'oświadczeniem o odmowie wypełnienia analizy potrzeb (APK)' : 'analizą potrzeb (APK)';
+		const notka: string[] = doc.splitTextToSize(
+			(podpis.zrodlo === 'apk'
+				? `Na wybór Ubezpieczonego wstawiono ten sam podpis, który złożył pod ${podCzym}${podpis.apk_podpisano_at ? ` ${dataGodzina(podpis.apk_podpisano_at)}` : ''}. `
+				: '') + `Zwykły podpis elektroniczny. Skrót SHA-256 podpisanej treści ankiety: ${podpis.skrot_tresci}`,
+			SZER
+		);
+		doc.text(notka, L, y);
+		doc.setTextColor(0);
+	} else {
+		y += 24;
+		doc.setDrawColor(120);
+		doc.setLineWidth(0.3);
+		doc.setLineDashPattern([0.6, 0.8], 0);
+		doc.line(L, y, 120, y);
+		doc.setLineDashPattern([], 0);
+		doc.setFontSize(8);
+		doc.setTextColor(110);
+		doc.text('Miejscowość, data, czytelny podpis Ubezpieczonego', L, y + 4.5);
+		doc.setTextColor(0);
+	}
 
 	const strony = doc.getNumberOfPages();
 	for (let i = 1; i <= strony; i++) {

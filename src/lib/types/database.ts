@@ -254,10 +254,14 @@ export interface RenewalRow {
 	created_by: string | null;
 	created_at: string;
 	updated_at: string;
-	/** Zgody marketingowe podpisane razem z APK (odpowiedzi, wersja, brzmienie) i czasy podpisów klienta. */
-	zgody?: { email: boolean; sms: boolean; wersja: string; teksty?: Record<string, string>; at?: string } | null;
+	/**
+	 * Zgody marketingowe i zgoda RODO podpisane razem z APK (odpowiedzi, wersja, brzmienie) i czasy podpisów klienta.
+	 * podpis_ankiety_at: podpis pod ankietą ERGO Hestia (null — ankieta do podpisu odręcznego albo bez ankiety).
+	 */
+	zgody?: { email: boolean; sms: boolean; wersja: string; teksty?: Record<string, string>; at?: string; rodo?: { zgoda: true; wersja: string; tresc: string } } | null;
 	podpis_apk_at?: string | null;
 	podpis_wniosku_at?: string | null;
+	podpis_ankiety_at?: string | null;
 }
 
 /**

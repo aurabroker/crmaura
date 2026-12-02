@@ -1,14 +1,26 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { LIMITY_PODPISU, PODPIS_ZA_KROTKI, wystarczajacyPodpis, type Podpis, type Punkt, type ZakresPodpisu } from '$lib/renewals/podpis';
-import { APK_ODMOWA_TRESC } from '$lib/renewals/program';
+// Importy względne (z rozszerzeniem): moduł testowany przez node --test, bez aliasu $lib.
+import {
+	LIMITY_PODPISU,
+	PODPIS_ANKIETY_WYBOR,
+	PODPIS_BRAK_ANKIETY,
+	PODPIS_ZA_KROTKI,
+	wystarczajacyPodpis,
+	type Podpis,
+	type Punkt,
+	type ZakresPodpisu,
+	type ZrodloPodpisu
+} from '../renewals/podpis.ts';
+import { APK_ODMOWA_TRESC } from '../renewals/program.ts';
 import type { Klient, RenewalRow } from '$lib/server/renewals';
 
 // Podpis klienta po stronie serwera: sprawdzenie, skróty SHA-256 i zapis (crm_renewal_podpisy).
 //
 // Obraz pochodzi z przeglądarki klienta, więc traktujemy go jak niezaufany: tylko PNG (sygnatura i wymiary
 // z bloku IHDR), ograniczony rozmiar, punkty jako liczby w zakresie, ta sama reguła „to podpis, a nie kropka”
-// co na stronie. Skrót treści wiąże podpis z tym, co klient widział: APK (albo odmowa) ze zgodami, a przy
-// drugim podpisie — wniosek z ankietą i załącznikami. Zgodność można sprawdzić w każdej chwili tą samą funkcją.
+// co na stronie. Skrót treści wiąże podpis z tym, co klient widział: APK (albo odmowa) ze zgodami, wniosek
+// z ankietą i załącznikami, a przy zabiegach z ankietą — osobno ankieta ERGO Hestia (odpowiedzi, zabiegi,
+// osoby, dokumenty, oświadczenie i zgoda RODO). Zgodność można sprawdzić w każdej chwili tą samą funkcją (skrotDla).
 
 export type PodpisSprawdzony = Podpis & { pngBase64: string; skrotPodpisu: string };
 
@@ -111,8 +123,71 @@ export function trescWniosku(r: DoWniosku): string {
 	});
 }
 
+// Ankieta ERGO Hestia (osobny dokument dla ubezpieczyciela): to, co klient widział w kroku ankiety. Brzmienie
+// oświadczenia i zgoda RODO są w samej ankiecie (migawka zapisana przez serwer przy podpisie), więc późniejsza
+// zmiana tekstów w programie nie zmienia skrótu starych podpisów. Dokumenty: dyplomy i certyfikaty osób oraz
+// wzory zgód na zabieg (pozostałe pliki nie są częścią ankiety).
+type DoAnkiety = Pick<RenewalRow, 'id' | 'klient_nazwa' | 'nr_polisy' | 'program' | 'wniosek' | 'ankieta' | 'zalaczniki'>;
+const ZALACZNIKI_ANKIETY = new Set(['dyplom', 'certyfikat', 'zgoda']);
+
+export function trescAnkiety(r: DoAnkiety): string {
+	const zm = r.wniosek?.zmiany;
+	return kanon({
+		zakres: 'ankieta',
+		wniosek: r.id,
+		klient: r.klient_nazwa,
+		certyfikat: r.nr_polisy,
+		program: r.program,
+		zabiegi: zm?.zabiegi_ankieta ?? [],
+		wykonawcy: (zm?.wykonawcy ?? []).map((w) => ({ id: w.id, imie_nazwisko: w.imie_nazwisko, zabiegi: w.zabiegi })),
+		ankieta: r.ankieta,
+		zalaczniki: (r.zalaczniki ?? [])
+			.filter((z) => ZALACZNIKI_ANKIETY.has(z.typ))
+			.map((z) => ({ id: z.id, typ: z.typ, nazwa: z.nazwa, rozmiar: Number(z.rozmiar) || 0, osoba: z.osoba ?? null, zabieg: z.zabieg ?? null }))
+	});
+}
+
 export const skrotApk = (r: DoApk) => sha256(trescApk(r));
 export const skrotWniosku = (r: DoWniosku) => sha256(trescWniosku(r));
+export const skrotAnkiety = (r: DoAnkiety) => sha256(trescAnkiety(r));
+
+/** Skrót treści dla zakresu podpisu — jedna droga dla zapisu, poprawki po zapisie i sprawdzenia w CRM. */
+export function skrotDla(zakres: ZakresPodpisu, r: DoApk & DoWniosku & DoAnkiety): Promise<string> {
+	switch (zakres) {
+		case 'apk':
+			return skrotApk(r);
+		case 'wniosek':
+			return skrotWniosku(r);
+		case 'ankieta':
+			return skrotAnkiety(r);
+		default: {
+			const nieznany: never = zakres;
+			throw new Error(`Nieznany zakres podpisu: ${String(nieznany)}`);
+		}
+	}
+}
+
+// ---------- Podpis pod ankietą: własny albo ten sam co pod APK ----------
+
+export type WyborPodpisuAnkiety = { zrodlo: 'apk' } | { zrodlo: 'wlasny'; podpis: PodpisSprawdzony };
+
+/** Pole podpis_ankiety z żądania złożenia: wybór źródła i (przy własnym) sprawdzony podpis. */
+export async function sprawdzPodpisAnkiety(dane: unknown): Promise<{ ok: true; wybor: WyborPodpisuAnkiety } | { ok: false; blad: string }> {
+	const zrodlo = dane && typeof dane === 'object' ? (dane as Record<string, unknown>).zrodlo : null;
+	if (zrodlo === 'apk') return { ok: true, wybor: { zrodlo: 'apk' } };
+	if (zrodlo !== 'wlasny') return { ok: false, blad: PODPIS_ANKIETY_WYBOR };
+	const pod = await sprawdzPodpis((dane as Record<string, unknown>).podpis, PODPIS_BRAK_ANKIETY);
+	return pod.ok ? { ok: true, wybor: { zrodlo: 'wlasny', podpis: pod.podpis } } : pod;
+}
+
+/** Podpis spod APK z bazy jako podpis do wstawienia pod ankietą (ten sam obraz, przebieg ruchu i skrót obrazu). */
+export const podpisZBazyDoKopii = (p: PodpisZBazy): PodpisSprawdzony => ({
+	png: `data:image/png;base64,${p.png}`,
+	punkty: p.punkty,
+	proporcje: Number(p.proporcje),
+	pngBase64: p.png,
+	skrotPodpisu: p.skrot_podpisu
+});
 
 // ---------- Zapis i odczyt ----------
 
@@ -126,9 +201,14 @@ export type PodpisZBazy = {
 	user_agent: string | null;
 	skrot_tresci: string;
 	skrot_podpisu: string;
+	// 'apk' — podpis pod ankietą wstawiony spod APK na życzenie klienta; inaczej 'wlasny'.
+	zrodlo: ZrodloPodpisu;
 };
 
-/** Jeden podpis na zakres i wniosek (poprawiona APK = nowy podpis nadpisuje poprzedni). Rzuca przy błędzie zapisu. */
+/**
+ * Jeden podpis na zakres i wniosek (poprawiona APK = nowy podpis nadpisuje poprzedni). Rzuca przy błędzie zapisu.
+ * Źródło zapisujemy tylko przy ankiecie (APK i wniosek mają zawsze podpis własny — domyślna wartość w bazie).
+ */
 export async function zapiszPodpis(
 	admin: SupabaseClient,
 	r: Pick<RenewalRow, 'id' | 'tenant_id'>,
@@ -136,7 +216,8 @@ export async function zapiszPodpis(
 	podpis: PodpisSprawdzony,
 	skrotTresci: string,
 	kto: Klient,
-	podpisanoAt: string
+	podpisanoAt: string,
+	zrodlo: ZrodloPodpisu = 'wlasny'
 ) {
 	const { error } = await admin.from('crm_renewal_podpisy').upsert(
 		{
@@ -150,7 +231,8 @@ export async function zapiszPodpis(
 			ip: kto.ip,
 			user_agent: kto.ua?.slice(0, 400) ?? null,
 			skrot_tresci: skrotTresci,
-			skrot_podpisu: podpis.skrotPodpisu
+			skrot_podpisu: podpis.skrotPodpisu,
+			...(zakres === 'ankieta' ? { zrodlo } : {})
 		},
 		{ onConflict: 'renewal_id,zakres' }
 	);
@@ -160,7 +242,7 @@ export async function zapiszPodpis(
 export async function pobierzPodpisy(admin: SupabaseClient, renewalId: string): Promise<PodpisZBazy[]> {
 	const { data, error } = await admin
 		.from('crm_renewal_podpisy')
-		.select('zakres, png, punkty, proporcje, podpisano_at, ip, user_agent, skrot_tresci, skrot_podpisu')
+		.select('zakres, png, punkty, proporcje, podpisano_at, ip, user_agent, skrot_tresci, skrot_podpisu, zrodlo')
 		.eq('renewal_id', renewalId);
 	if (error) {
 		console.error('renewals: odczyt podpisów:', error.message);
@@ -173,6 +255,7 @@ export async function pobierzPodpis(admin: SupabaseClient, renewalId: string, za
 	return (await pobierzPodpisy(admin, renewalId)).find((p) => p.zakres === zakres) ?? null;
 }
 
-/** Do PDF: obraz jako data URL, data i skrót. */
-export const podpisDoPdf = (p: PodpisZBazy | null) => (p ? { png: `data:image/png;base64,${p.png}`, podpisano_at: p.podpisano_at, skrot_tresci: p.skrot_tresci } : null);
+/** Do PDF: obraz jako data URL, data, skrót i źródło (podpis spod APK wstawiony pod ankietą). */
+export const podpisDoPdf = (p: PodpisZBazy | null) =>
+	p ? { png: `data:image/png;base64,${p.png}`, podpisano_at: p.podpisano_at, skrot_tresci: p.skrot_tresci, zrodlo: p.zrodlo ?? 'wlasny' } : null;
 export type PodpisPdf = ReturnType<typeof podpisDoPdf>;
